@@ -11,23 +11,40 @@ class MukhychWorld {
       maxScale: 1.75
     };
 
-    this.mukhych = {
+       this.mukhych = {
       x: 50,
       y: 65,
       targetX: 50,
       targetY: 65,
       facing: 1,
+      direction: 'front', // 'front' (анфас) | 'side' (боком) | 'back' (спиной)
       state: 'idle',
       animFrame: 0
     };
 
     this.sprites = {
       roomBg: 'assets/room_bg.png',
-      idle: ['assets/mukhych_idle_1.png', 'assets/mukhych_idle_2.png'],
-      walk: ['assets/mukhych_walk_1.png', 'assets/mukhych_walk_2.png', 'assets/mukhych_walk_3.png'],
+      idle: {
+        front: ['assets/mukhych_idle_АНФАС.png'],
+        side: ['assets/mukhych_idle_БОК.png'],
+        back: ['assets/mukhych_idle_СПИНА.png']
+      },
+      walk: {
+        side: [
+          'assets/mukhych_walk_1п.png',
+          'assets/mukhych_walk_2п.png',
+          'assets/mukhych_idle_БОК.png',
+          'assets/mukhych_walk_3л.png',
+          'assets/mukhych_walk_4л.png',
+          'assets/mukhych_idle_БОК.png'
+        ],
+        front: [], // Пока пусто — автоматически берет кадры из side, пока не нарисуешь анфас
+        back: []   // Пока пусто — автоматически берет кадры из side, пока не нарисуешь спину
+      },
       sitting: ['assets/mukhych_sit_1.png'],
       lying: ['assets/mukhych_lie_1.png']
     };
+
 
     this.loadedAssets = {};
     this.initControls();
@@ -129,8 +146,11 @@ class MukhychWorld {
         if (dist < 1.2) {
           this.mukhych.state = 'idle';
         } else {
-          if (Math.abs(dx) > 0.2) {
-            this.mukhych.facing = dx > 0 ? 1 : -1;
+                   if (Math.abs(dx) >= Math.abs(dy) * 0.8) {
+            this.mukhych.direction = 'side';
+            if (Math.abs(dx) > 0.2) this.mukhych.facing = dx > 0 ? 1 : -1;
+          } else {
+            this.mukhych.direction = dy > 0 ? 'front' : 'back';
           }
           this.mukhych.x += (dx / dist) * currentSpeed;
           this.mukhych.y += (dy / dist) * (currentSpeed * 0.75);
@@ -162,11 +182,14 @@ class MukhychWorld {
     const scale = p.minScale + depthFactor * (p.maxScale - p.minScale);
     const perspectiveX = 50 + (this.mukhych.x - 50) * (0.55 + 0.45 * depthFactor);
 
+    // Зеркалим по горизонтали только если он стоит/идет боком
+    const flipX = this.mukhych.direction === 'side' ? this.mukhych.facing : 1;
+
     spriteEl.style.left = `${perspectiveX}%`;
     spriteEl.style.bottom = `${bottomPos}%`;
     spriteEl.style.zIndex = Math.round(10 + depthFactor * 50);
     spriteEl.style.transformOrigin = 'bottom center';
-    spriteEl.style.transform = `translateX(-50%) scale(${scale * this.mukhych.facing}, ${scale})`;
+    spriteEl.style.transform = `translateX(-50%) scale(${scale * flipX}, ${scale})`;
 
     if (this.mukhych.state === 'hidden_behind' || this.mukhych.state === 'under_bed') {
       spriteEl.style.display = 'none';
@@ -175,7 +198,17 @@ class MukhychWorld {
       spriteEl.style.display = 'flex';
     }
 
-    const frames = this.sprites[this.mukhych.state] || this.sprites.idle;
+    // Выбираем нужный набор кадров (с автоматическим откатом на side/front, если спина ещё не нарисована)
+    let frames = [];
+    const dir = this.mukhych.direction;
+    if (this.mukhych.state === 'walking') {
+      frames = this.sprites.walk[dir]?.length ? this.sprites.walk[dir] : this.sprites.walk.side;
+    } else if (this.mukhych.state === 'idle') {
+      frames = this.sprites.idle[dir]?.length ? this.sprites.idle[dir] : this.sprites.idle.front;
+    } else {
+      frames = this.sprites[this.mukhych.state] || this.sprites.idle.front;
+    }
+
     const currentPath = frames[this.mukhych.animFrame % frames.length];
 
     if (this.checkAsset(currentPath)) {
@@ -185,10 +218,10 @@ class MukhychWorld {
       spriteEl.classList.add('placeholder-sprite');
       const actionText = this.mukhych.state === 'walking' ? 'ИДЁТ' : 'СТОИТ';
       spriteEl.innerHTML = `
-        <div style="transform: scaleX(${this.mukhych.facing}); text-align:center;">
+        <div style="transform: scaleX(${flipX}); text-align:center;">
           <b>[МУХЫЧ]</b><br>
-          <small>${actionText} (Y:${Math.round(this.mukhych.y)}%)</small><br>
-          <span style="font-size:10px; opacity:0.7;">масштаб ${scale.toFixed(2)}</span>
+          <small>${actionText} (${dir})</small><br>
+          <span style="font-size:10px; opacity:0.7;">${currentPath}</span>
         </div>
       `;
     }
@@ -196,4 +229,5 @@ class MukhychWorld {
 }
 
 window.mukhychWorld = new MukhychWorld();
+
 
