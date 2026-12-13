@@ -126,8 +126,10 @@ class MukhychWorld {
     this.mukhych.targetY = Math.floor(Math.random() * 100);
   }
 
-  startLoop() {
-    let frameTick = 0;
+   startLoop() {
+    let idleTick = 0;
+    let stepDistanceAccum = 0;
+    const stepLength = 2.8; // Сколько единиц пути равен 1 полушаг (меньше = чаще перебирает ногами, больше = шире шаг)
 
     setInterval(() => {
       if (Math.random() < 0.008) {
@@ -136,7 +138,6 @@ class MukhychWorld {
 
       const isAngry = window.mukhychBrain?.state?.mood === 'extremely_negative';
       const currentSpeed = isAngry ? 0.55 : 0.14;
-      const frameDelay = isAngry ? 6 : 22;
 
       if (this.mukhych.state === 'walking') {
         const dx = this.mukhych.targetX - this.mukhych.x;
@@ -145,9 +146,10 @@ class MukhychWorld {
 
         if (dist < 1.2) {
           this.mukhych.state = 'idle';
+          stepDistanceAccum = 0;
         } else {
-                             if (Math.abs(dx) > 0.2) {
-            this.mukhych.facing = dx > 0 ? -1 : 1; // dx > 0 (идет вправо) -> отражаем (-1); dx < 0 (влево) -> оригинал (1)
+          if (Math.abs(dx) > 0.2) {
+            this.mukhych.facing = dx > 0 ? -1 : 1;
           }
           if (Math.abs(dx) >= Math.abs(dy) * 0.8) {
             this.mukhych.direction = 'side';
@@ -155,18 +157,31 @@ class MukhychWorld {
             this.mukhych.direction = dy > 0 ? 'front' : 'back';
           }
 
-          this.mukhych.x += (dx / dist) * currentSpeed;
-          this.mukhych.y += (dy / dist) * (currentSpeed * 0.75);
-        }
-      }
+          const stepX = (dx / dist) * currentSpeed;
+          const stepY = (dy / dist) * (currentSpeed * 0.75);
 
-      frameTick++;
-      if (frameTick % frameDelay === 0) {
-        this.mukhych.animFrame++;
+          this.mukhych.x += stepX;
+          this.mukhych.y += stepY;
+
+          // Накапливаем реальное пройденное расстояние и переключаем кадр только когда пройден шаг!
+          stepDistanceAccum += Math.hypot(stepX, stepY);
+          if (stepDistanceAccum >= stepLength) {
+            stepDistanceAccum -= stepLength;
+            this.mukhych.animFrame++;
+          }
+        }
         this.renderSprite();
+      } else {
+        // Когда стоит/сидит/лежит — спокойный таймер дыхания
+        idleTick++;
+        if (idleTick % 25 === 0) {
+          this.mukhych.animFrame++;
+          this.renderSprite();
+        }
       }
     }, 20);
   }
+
 
   renderSprite() {
     const spriteEl = document.getElementById('mukhychSprite');
