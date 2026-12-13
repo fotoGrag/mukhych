@@ -1,27 +1,23 @@
-// locations.js — Мир Мухыча, 2.5D-перспектива комнаты и анимация ходьбы
-
 class MukhychWorld {
   constructor() {
     this.currentLocation = 'room';
     this.cameraAngle = 0;
+    this.isLookingBack = false;
 
-    // НАСТРОЙКИ ПЕРСПЕКТИВЫ КОМНАТЫ (потом легко подправишь под свой рисунок!)
-        this.perspective = {
-      floorTopPercent: 34,    // Где начинается пол у дальней стены (% от низа экрана)
-      floorBottomPercent: 0,  // Передний край — упирается прямо в нижнюю границу экрана
-      minScale: 0.45,         // У дальней стены — небольшой (45% от базового)
-      maxScale: 1.75          // На 100% вблизи — вырастает на 95% высоты экрана!
+    this.perspective = {
+      floorTopPercent: 34,
+      floorBottomPercent: 0,
+      minScale: 0.45,
+      maxScale: 1.75
     };
 
-
-    // Параметры спрайта Мухыча (теперь есть X и глубина Y)
     this.mukhych = {
-      x: 50,         // Лево-право (15..85%)
-      y: 65,         // Глубина пола (0 = у дальней стены, 100 = у переднего края экрана)
+      x: 50,
+      y: 65,
       targetX: 50,
       targetY: 65,
       facing: 1,
-      state: 'idle', // 'idle' | 'walking' | 'sitting' | 'lying' | 'hidden_behind' | 'under_bed'
+      state: 'idle',
       animFrame: 0
     };
 
@@ -50,37 +46,30 @@ class MukhychWorld {
 
   initControls() {
     let touchStartX = 0;
-    let touchStartTime = 0;
 
     document.addEventListener('touchstart', (e) => {
       if (e.target.closest('#techPanel') || e.target.closest('button')) return;
       touchStartX = e.touches[0].clientX;
-      touchStartTime = Date.now();
     }, { passive: true });
 
     document.addEventListener('touchend', (e) => {
       if (e.target.closest('#techPanel') || e.target.closest('button')) return;
       const dx = e.changedTouches[0].clientX - touchStartX;
-      const dt = Date.now() - touchStartTime;
-
       if (Math.abs(dx) > 40) {
-        const isSharpTurn = dt < 200;
-        this.turnCamera(dx > 0 ? -35 : 35, isSharpTurn);
+        this.turnCamera(dx > 0 ? -35 : 35);
       }
     }, { passive: true });
   }
 
-   turnCamera(delta) {
-    // Если сейчас смотрим за спину — любой поворот возвращает обратно в комнату
+  turnCamera(delta) {
     if (this.isLookingBack) {
       this.isLookingBack = false;
-      this.cameraAngle = delta > 0 ? -70 : 70; // Выходим с соответствующего края комнаты
+      this.cameraAngle = delta > 0 ? -70 : 70;
       document.getElementById('behindBackLayer').style.display = 'none';
       document.getElementById('roomWorldLayer').style.display = 'block';
     } else {
       this.cameraAngle += delta;
 
-      // Если перекрутили за край комнаты (> 100 или < -100) — поворачиваемся назад на 180°
       if (this.cameraAngle > 100 || this.cameraAngle < -100) {
         this.isLookingBack = true;
         const backEl = document.getElementById('behindBackLayer');
@@ -99,13 +88,6 @@ class MukhychWorld {
       roomLayer.style.transform = `translateX(${-this.cameraAngle * 0.25}%)`;
     }
   }
-
-  onCaughtBehindBack() {
-    this.mukhych.state = 'walking';
-    this.mukhych.targetX = this.cameraAngle > 0 ? 75 : 25;
-    this.mukhych.targetY = 50;
-    this.showSubtitle('Мухыч: *резко отпрыгивает из-за твоей спины с камерой*');
-  }
   showSubtitle(text) {
     const sub = document.getElementById('gameSubtitle');
     if (sub) {
@@ -116,7 +98,6 @@ class MukhychWorld {
     }
   }
 
-  // Заставить Мухыча выбрать новую точку в 2.5D-пространстве комнаты (X и Y)
   pickNewWalkTarget() {
     if (this.mukhych.state === 'hidden_behind' || this.mukhych.state === 'under_bed') return;
     if (Math.random() < 0.4) {
@@ -124,11 +105,10 @@ class MukhychWorld {
       return;
     }
     this.mukhych.state = 'walking';
-    this.mukhych.targetX = Math.floor(Math.random() * 64) + 18; // от 18% до 82% по ширине
-    this.mukhych.targetY = Math.floor(Math.random() * 100);     // от 0% (вдали) до 100% (вблизи)
+    this.mukhych.targetX = Math.floor(Math.random() * 64) + 18;
+    this.mukhych.targetY = Math.floor(Math.random() * 100);
   }
 
-  // Главный цикл движения по обеим осям и анимации
   startLoop() {
     let frameTick = 0;
 
@@ -149,11 +129,9 @@ class MukhychWorld {
         if (dist < 1.2) {
           this.mukhych.state = 'idle';
         } else {
-          // Поворачиваем спрайт в сторону движения по горизонтали
           if (Math.abs(dx) > 0.2) {
             this.mukhych.facing = dx > 0 ? 1 : -1;
           }
-          // Двигаем одновременно по X и вглубь Y (по Y чуть медленнее для реалистичной перспективы)
           this.mukhych.x += (dx / dist) * currentSpeed;
           this.mukhych.y += (dy / dist) * (currentSpeed * 0.75);
         }
@@ -167,7 +145,6 @@ class MukhychWorld {
     }, 20);
   }
 
-  // Отрисовка Мухыча с учетом перспективы (размер и высота зависят от глубины Y)
   renderSprite() {
     const spriteEl = document.getElementById('mukhychSprite');
     const bgEl = document.getElementById('roomWorldLayer');
@@ -178,21 +155,16 @@ class MukhychWorld {
       bgEl.classList.remove('placeholder-room');
     }
 
-    // Расчет перспективы (depthFactor от 0.0 вдали до 1.0 вблизи)
     const depthFactor = Math.max(0, Math.min(1, this.mukhych.y / 100));
     const p = this.perspective;
 
-    // Высота на экране (от floorTopPercent вдали до floorBottomPercent у переднего края)
     const bottomPos = p.floorTopPercent - depthFactor * (p.floorTopPercent - p.floorBottomPercent);
-    // Масштаб спрайта (от minScale вдали до maxScale вблизи)
     const scale = p.minScale + depthFactor * (p.maxScale - p.minScale);
-
-    // Сужаем доступный коридор по X вдали (эффект трапеции пола, сужающегося к дальней стене)
     const perspectiveX = 50 + (this.mukhych.x - 50) * (0.55 + 0.45 * depthFactor);
 
     spriteEl.style.left = `${perspectiveX}%`;
     spriteEl.style.bottom = `${bottomPos}%`;
-    spriteEl.style.zIndex = Math.round(10 + depthFactor * 50); // Ближние объекты перекрывают дальние
+    spriteEl.style.zIndex = Math.round(10 + depthFactor * 50);
     spriteEl.style.transformOrigin = 'bottom center';
     spriteEl.style.transform = `translateX(-50%) scale(${scale * this.mukhych.facing}, ${scale})`;
 
