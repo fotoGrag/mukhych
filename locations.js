@@ -22,24 +22,24 @@ class MukhychWorld {
       animFrame: 0
     };
 
-    this.sprites = {
+        this.sprites = {
       roomBg: 'assets/room_bg.png',
       idle: {
-        front: ['assets/mukhych_idle_АНФАС.png'],
-        side: ['assets/mukhych_idle_БОК.png'],
-        back: ['assets/mukhych_idle_СПИНА.png']
+        front: ['assets/idle_front.png'],
+        side: ['assets/idle_side.png'],
+        back: ['assets/idle_back.png']
       },
       walk: {
         side: [
-          'assets/mukhych_walk_1п.png',
-          'assets/mukhych_walk_2п.png',
-          'assets/mukhych_idle_БОК.png',
-          'assets/mukhych_walk_3л.png',
-          'assets/mukhych_walk_4л.png',
-          'assets/mukhych_idle_БОК.png'
+          'assets/walk_1.png',
+          'assets/walk_2.png',
+          'assets/idle_side.png',
+          'assets/walk_3.png',
+          'assets/walk_4.png',
+          'assets/idle_side.png'
         ],
-        front: [], // Пока пусто — автоматически берет кадры из side, пока не нарисуешь анфас
-        back: []   // Пока пусто — автоматически берет кадры из side, пока не нарисуешь спину
+        front: [],
+        back: []
       },
       sitting: ['assets/mukhych_sit_1.png'],
       lying: ['assets/mukhych_lie_1.png']
