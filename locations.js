@@ -126,10 +126,10 @@ class MukhychWorld {
     this.mukhych.targetY = Math.floor(Math.random() * 100);
   }
 
-   startLoop() {
+     startLoop() {
     let idleTick = 0;
     let stepDistanceAccum = 0;
-    const stepLength = 2.8; // Сколько единиц пути равен 1 полушаг (меньше = чаще перебирает ногами, больше = шире шаг)
+    const stepLength = 4.5;
 
     setInterval(() => {
       if (Math.random() < 0.008) {
@@ -147,6 +147,7 @@ class MukhychWorld {
         if (dist < 1.2) {
           this.mukhych.state = 'idle';
           stepDistanceAccum = 0;
+          this.renderSprite();
         } else {
           if (Math.abs(dx) > 0.2) {
             this.mukhych.facing = dx > 0 ? -1 : 1;
@@ -163,16 +164,14 @@ class MukhychWorld {
           this.mukhych.x += stepX;
           this.mukhych.y += stepY;
 
-          // Накапливаем реальное пройденное расстояние и переключаем кадр только когда пройден шаг!
           stepDistanceAccum += Math.hypot(stepX, stepY);
           if (stepDistanceAccum >= stepLength) {
             stepDistanceAccum -= stepLength;
             this.mukhych.animFrame++;
+            this.renderSprite();
           }
         }
-        this.renderSprite();
       } else {
-        // Когда стоит/сидит/лежит — спокойный таймер дыхания
         idleTick++;
         if (idleTick % 25 === 0) {
           this.mukhych.animFrame++;
@@ -181,7 +180,6 @@ class MukhychWorld {
       }
     }, 20);
   }
-
 
   renderSprite() {
     const spriteEl = document.getElementById('mukhychSprite');
