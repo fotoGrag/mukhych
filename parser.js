@@ -1,0 +1,314 @@
+const BASE_CAMERAS = [
+  'мыльница', 'hipstamatic',
+  'HOGA', 'CPM35', 'InstC',
+  'DHALF', 'RAFR', 'CCDR', 'OFMR', 'NT16', 'Dexp', 'KV88', 'GRF',
+  'DSLIDE', 'InstSQC', '135SR', 'FXNR', 'InstSQ', 'CT2F', 'DQS'
+];
+
+const RATING_TAGS = [
+  'ОХУЕТЬ', 'удачное', 'неуд', 'худшее', 'троечка', 'СЛОВАВСЕЗАБЫТЫ', 'неоценивается'
+];
+
+const STOP_WORDS = new Set([
+  'это', 'как', 'так', 'что', 'для', 'все', 'всё', 'она', 'они', 'оно',
+  'был', 'была', 'было', 'были', 'быть', 'если', 'или', 'уже', 'еще', 'ещё',
+  'меня', 'мне', 'мой', 'моя', 'мои', 'тебя', 'тебе', 'очень', 'просто', 'вообще', 'типо'
+]);
+
+const KEYBOARD_NEIGHBORS = {
+  'й': 'цф', 'ц': 'йуфы', 'у': 'цкыв', 'к': 'уева', 'е': 'кнвп', 'н': 'егпр', 'г': 'ншро', 'ш': 'гщло', 'щ': 'шздл', 'з': 'щхдж', 'х': 'зъжэ',
+  'ф': 'йцыч', 'ы': 'цфвчс', 'в': 'уыасч', 'а': 'квпсм', 'п': 'еарми', 'р': 'нпоит', 'о': 'грлт', 'л': 'шодь', 'д': 'щлжбь', 'ж': 'здэюб', 'э': 'хжю',
+  'я': 'фч', 'ч': 'яыс', 'с': 'чвам', 'м': 'сапи', 'и': 'мпрт', 'т': 'ироь', 'ь': 'тлб', 'б': 'ьдю', 'ю': 'бжэ'
+};
+
+const RELATION_LABELS = {
+  'in_love': 'Влюблен (бережный, но скатывается в апатию или одержимость)',
+  'enemy': 'Главный враг (ненависть, кладовка, скримеры)',
+  'obsession': 'Одержимость (гиперконтроль, риск смерти игрока)',
+  'friendly': 'Дружбан (движ, спорт, музыка, может начать пить/курить)'
+};
+
+const periodInput = document.getElementById('periodStartInput');
+const savedPeriod = localStorage.getItem('mukhych_period_start');
+
+if (savedPeriod) {
+  periodInput.value = savedPeriod;
+} else {
+  const now = new Date();
+  const defaultMonth = now.getMonth() < 6 ? '01-01' : '07-01';
+  periodInput.value = `${now.getFullYear()}-${defaultMonth}`;
+  localStorage.setItem('mukhych_period_start', periodInput.value);
+}
+
+function renderBrainPanel() {
+  const b = window.mukhychBrain.state;
+  const panel = document.getElementById('brainStatus');
+  panel.innerHTML = `
+    <div class="card brain-card">
+      <strong>СОСТОЯНИЕ МОЗГА МУХЫЧА:</strong><br>
+      • Отношение: <b>${RELATION_LABELS[b.relationship] || b.relationship}</b><br>
+      • Настроение: <b>${b.mood}</b> | Скорость времени: <b>x${b.timeSpeedMultiplier}</b><br>
+      • Тяга к редкому (30%+): <b>${b.contrarianMode ? 'АКТИВНА' : 'нет'}</b><br>
+      • Память прошлого периода: <b>${b.canReadPastPeriods ? 'ОТКРЫТА' : 'заблокирована'}</b>
+    </div>
+  `;
+}
+
+document.getElementById('savePeriodBtn').addEventListener('click', async () => {
+  localStorage.setItem('mukhych_period_start', periodInput.value);
+  window.mukhychBrain.state = window.mukhychBrain.loadState();
+  await window.mukhychMemory.clearAllMemory();
+  renderBrainPanel();
+  await analyzeFromMemory([]);
+  alert('Новый период начат! Вся база заметок, фото и музыки прошлого периода стерта.');
+});
+
+document.getElementById('deathResetBtn').addEventListener('click', async () => {
+  window.mukhychBrain.triggerPlayerDeath();
+  periodInput.value = localStorage.getItem('mukhych_period_start');
+  renderBrainPanel();
+  await analyzeFromMemory([]);
+  alert('Игрок погиб. Искаженный период начат: старые заметки, фото и музыка НЕ стерты!');
+});
+
+function detectBaseCamera(tag) {
+  const cleanTag = tag.replace('#', '');
+  for (const cam of BASE_CAMERAS) {
+    if (cleanTag.toLowerCase().startsWith(cam.toLowerCase())) return cam;
+  }
+  return null;
+}
+
+function normalizeWord(word) {
+  return word.toLowerCase().replace(/(.)\1{2,}/g, '$1');
+}
+
+function getStem(word) {
+  if (word.length <= 4) return word;
+  if (word.length <= 6) return word.slice(0, 4);
+  return word.slice(0, 5);
+}
+
+function editDistance(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 99;
+  const dp = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0));
+  for (let i = 0; i <= a.length; i++) dp[i][0] = i;
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[a.length][b.length];
+}
+
+function isKeyboardTypo(typoWord, validWord) {
+  if (typoWord.length !== validWord.length) return false;
+  let diffs = 0;
+  for (let i = 0; i < typoWord.length; i++) {
+    if (typoWord[i] !== validWord[i]) {
+      diffs++;
+      const neighbors = KEYBOARD_NEIGHBORS[validWord[i]] || '';
+      if (!neighbors.includes(typoWord[i])) return false;
+    }
+  }
+  return diffs === 1;
+}
+
+document.getElementById('fileInput').addEventListener('change', async (event) => {
+  const allFiles = Array.from(event.target.files);
+  const mdFiles = allFiles.filter(f => f.name.toLowerCase().endsWith('.md'));
+  const audioFiles = allFiles.filter(f => /\.(mp3|m4a|wav|ogg|flac|aac)$/i.test(f.name));
+  const imageFiles = allFiles.filter(f => /\.(jpg|jpeg|png|webp|gif|heic)$/i.test(f.name));
+
+  const periodStart = new Date(periodInput.value).getTime();
+  const canReadPast = window.mukhychBrain.state.canReadPastPeriods;
+  const bannedSongs = window.mukhychBrain.state.bannedPastSongs || [];
+  const blockedNotes = [];
+
+  for (const file of mdFiles) {
+    if (!canReadPast && file.lastModified < periodStart) {
+      blockedNotes.push(file.name);
+      continue;
+    }
+    const text = await file.text();
+    await window.mukhychMemory.saveNote({
+      name: file.name,
+      lastModified: file.lastModified,
+      date: new Date(file.lastModified).toLocaleString('ru-RU'),
+      text: text
+    });
+  }
+
+  for (const file of audioFiles) {
+    const cleanName = file.name.replace(/\.[^/.]+$/, '');
+    if (!canReadPast && bannedSongs.includes(cleanName)) continue;
+    await window.mukhychMemory.saveAudioFile(cleanName, file);
+  }
+
+  for (const file of imageFiles) {
+    if (!canReadPast && file.lastModified < periodStart) continue;
+    await window.mukhychMemory.saveImageFile(file.name, file);
+  }
+
+  await analyzeFromMemory(blockedNotes);
+});
+async function analyzeFromMemory(blockedNotes = []) {
+  const savedNotes = await window.mukhychMemory.getAllNotes();
+  const savedAudio = await window.mukhychMemory.getAllAudio();
+  const savedImages = await window.mukhychMemory.getAllImages();
+
+  const cameraStats = {};
+  const ratingStats = {};
+  const rawWordList = [];
+  const parsedNotes = [];
+
+  for (const note of savedNotes) {
+    const rawTags = note.text.match(/#[а-яА-ЯёЁa-zA-Z0-9_-]+/g) || [];
+    const noteCameras = [];
+    const noteRatings = [];
+    const otherTags = [];
+
+    const attachedImages = [...note.text.matchAll(/!\[\[([^\]]+\.(?:jpg|jpeg|png|webp|gif|heic))\]\]/gi)]
+      .map(match => match[1].split('/').pop());
+
+    rawTags.forEach(tag => {
+      const clean = tag.replace('#', '');
+      const baseCam = detectBaseCamera(tag);
+      if (baseCam) {
+        noteCameras.push(baseCam);
+        cameraStats[baseCam] = (cameraStats[baseCam] || 0) + 1;
+      } else if (RATING_TAGS.some(r => r.toLowerCase() === clean.toLowerCase())) {
+        noteRatings.push(clean);
+        ratingStats[clean] = (ratingStats[clean] || 0) + 1;
+      } else {
+        otherTags.push(clean);
+      }
+    });
+
+    const cleanText = note.text
+      .replace(/#[а-яА-ЯёЁa-zA-Z0-9_-]+/g, ' ')
+      .replace(/[^а-яА-ЯёЁa-zA-Z\s]/g, ' ');
+
+    const words = cleanText.split(/\s+/).filter(w => {
+      const lower = w.toLowerCase();
+      return lower.length >= 3 || lower === 'ты';
+    });
+
+    words.forEach(w => {
+      const norm = normalizeWord(w);
+      if (!STOP_WORDS.has(norm)) rawWordList.push(norm);
+    });
+
+    const summary = {
+      name: note.name,
+      date: note.date,
+      cameras: [...new Set(noteCameras)],
+      ratings: noteRatings,
+      otherTags,
+      attachedImages
+    };
+
+    parsedNotes.push(summary);
+    if (otherTags.includes('неяза') || noteRatings.includes('ОХУЕТЬ')) {
+      window.mukhychBrain.bookmarkNote(summary);
+    }
+  }
+
+  const exactLongCounts = {};
+  rawWordList.forEach(w => {
+    if (w.length >= 11) exactLongCounts[w] = (exactLongCounts[w] || 0) + 1;
+  });
+
+  const stemCounts = {};
+  const stemExamples = {};
+  const singleLongWords = [];
+
+  rawWordList.forEach(w => {
+    if (w.length >= 11 && exactLongCounts[w] === 1) {
+      singleLongWords.push(w);
+      return;
+    }
+    const stem = w.length >= 11 ? w : getStem(w);
+    stemCounts[stem] = (stemCounts[stem] || 0) + 1;
+    if (!stemExamples[stem] || w.length < stemExamples[stem].length) stemExamples[stem] = w;
+  });
+
+  const knownStems = Object.keys(stemCounts).filter(s => s.length >= 4);
+  singleLongWords.forEach(longWord => {
+    knownStems.forEach(stem => {
+      if (longWord.includes(stem)) stemCounts[stem] += 1;
+    });
+  });
+
+  const allStems = Object.keys(stemCounts);
+  allStems.forEach(suspect => {
+    if (stemCounts[suspect] !== 1) return;
+    for (const target of allStems) {
+      if (suspect === target || stemCounts[target] < 1) continue;
+      const isClose = (suspect.length >= 4 && editDistance(suspect, target) === 1) || isKeyboardTypo(suspect, target);
+      if (isClose) {
+        stemCounts[target] += 1;
+        delete stemCounts[suspect];
+        break;
+      }
+    }
+  });
+
+  const validTriggerWords = Object.entries(stemCounts)
+    .filter(([_, count]) => count >= 2)
+    .map(([stem, count]) => [stemExamples[stem] || stem, count])
+    .sort((a, b) => b[1] - a[1]);
+
+  const camList = Object.keys(cameraStats);
+  const wordList = validTriggerWords.map(w => w[0]);
+  const songNames = savedAudio.map(t => t.name);
+
+  const chosenCam = window.mukhychBrain.decide('favorite_camera', camList, cameraStats);
+  const chosenWord = window.mukhychBrain.decide('trigger_word', wordList, Object.fromEntries(validTriggerWords));
+  const chosenSongName = window.mukhychBrain.decide('favorite_song', songNames);
+
+  if (chosenSongName) {
+    window.mukhychBrain.registerHeardSong(chosenSongName);
+    const trackObj = savedAudio.find(t => t.name === chosenSongName);
+    if (trackObj) {
+      document.getElementById('playerBox').style.display = 'block';
+      document.getElementById('currentTrackTitle').textContent = trackObj.name;
+      document.getElementById('mukhychAudioPlayer').src = trackObj.url;
+    }
+  } else {
+    document.getElementById('playerBox').style.display = 'none';
+  }
+
+  renderBrainPanel();
+  renderResults({ parsedNotes, blockedNotes, cameraStats, ratingStats, validTriggerWords, savedAudio, savedImages, chosenCam, chosenWord, chosenSongName });
+}
+
+function renderResults(data) {
+  const out = document.getElementById('output');
+  out.innerHTML = `
+    <div class="card brain-card">
+      <strong>В ПАМЯТИ ПЕРИОДА (сохранено в телефоне):</strong><br>
+      • Заметок: <b>${data.parsedNotes.length}</b> | Треков: <b>${data.savedAudio.length}</b> | Фотографий: <b>${data.savedImages.length}</b><br>
+      • Камера: <b>${data.chosenCam || 'нет'}</b> | Слово: <b>${data.chosenWord || 'нет'}</b>
+    </div>
+    <div class="card">
+      <strong>Камеры:</strong> ${JSON.stringify(data.cameraStats)}<br>
+      <strong>Оценки:</strong> ${JSON.stringify(data.ratingStats)}
+    </div>
+    <div class="card">
+      <strong>Слова-триггеры:</strong><br>
+      ${data.validTriggerWords.map(([w, c]) => `${w} (${c})`).join(', ') || 'Нет'}
+    </div>
+    <div class="card">
+      <strong>Заметки в памяти периода:</strong>
+      <ul>
+        ${data.parsedNotes.map(n => `<li><b>${n.name}</b> [${n.date}] — Камеры: ${n.cameras.join(', ') || 'нет'} | Фото: ${n.attachedImages.length} шт.</li>`).join('')}
+      </ul>
+    </div>
+  `;
+}
+
+renderBrainPanel();
+analyzeFromMemory([]);

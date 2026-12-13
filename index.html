@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Мухыч</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.json">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+</head>
+<body>
+
+  <!-- Заглушка, если телефон держат вертикально -->
+  <div id="portraitWarning">
+    <p>↻ ПЕРЕВЕРНИ ТЕЛЕФОН ГОРИЗОНТАЛЬНО<br><small>(как фотоаппарат)</small></p>
+  </div>
+
+  <!-- Кнопка переключения между Игрой и Технической панелью -->
+  <button id="toggleTechBtn" onclick="document.getElementById('techPanel').classList.toggle('open')">
+    [ТЕХ. ПАНЕЛЬ / ЗАГРУЗКА]
+  </button>
+
+  <!-- ОСНОВНОЙ ИГРОВОЙ ЭКРАН (Комната) -->
+  <div id="gameViewport">
+    <div id="roomWorldLayer" class="placeholder-room">
+      <div class="room-label">ФОН КОМНАТЫ (assets/room_bg.png)</div>
+      <div id="mukhychSprite" class="placeholder-sprite"></div>
+    </div>
+
+    <!-- Кнопки поворота взгляда (дублируют свайпы для удобства на ПК и телефоне) -->
+    <button class="look-btn left" onclick="window.mukhychWorld.turnCamera(-35, true)">◀ ВЛЕВО</button>
+    <button class="look-btn right" onclick="window.mukhychWorld.turnCamera(35, true)">ВПРАВО ▶</button>
+
+    <!-- Субтитры / реакции Мухыча -->
+    <div id="gameSubtitle"></div>
+  </div>
+
+  <!-- СКРЫТАЯ ТЕХНИЧЕСКАЯ ВКЛАДКА (вся старая логика сохранена!) -->
+  <div id="techPanel">
+    <div class="container">
+      <h1>МУХЫЧ // ТЕХ. ПАНЕЛЬ</h1>
+      <div class="controls">
+        <label>Дата старта текущего периода:</label><br>
+        <input type="date" id="periodStartInput">
+        <button id="savePeriodBtn">Новый период (сброс)</button>
+        <button id="deathResetBtn" class="danger-btn">Симуляция смерти</button>
+      </div>
+      <div class="upload-box">
+        <p>Загрузить заметки (.md), музыку и фото из Obsidian:</p>
+        <input type="file" id="fileInput" multiple accept=".md,.mp3,.m4a,.wav,.ogg,.flac,.aac,image/*">
+      </div>
+      <div id="playerBox" class="card" style="display:none;">
+        <strong>Любимый трек Мухыча:</strong> <span id="currentTrackTitle"></span><br>
+        <audio id="mukhychAudioPlayer" controls style="width:100%; margin-top:8px;"></audio>
+      </div>
+      <div id="brainStatus" class="output-panel"></div>
+      <div id="output" class="output-panel"></div>
+    </div>
+  </div>
+
+  <script src="memory.js"></script>
+  <script src="brain.js"></script>
+  <script src="parser.js"></script>
+  <script src="locations.js"></script>
+</body>
+</html>
+
+
