@@ -98,6 +98,7 @@ class MukhychWorld {
     if (roomLayer) {
       roomLayer.style.transform = `translateX(${-this.cameraAngle * 0.25}%)`;
     }
+  }
 
   onCaughtBehindBack() {
     this.mukhych.state = 'walking';
