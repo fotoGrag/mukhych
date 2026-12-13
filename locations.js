@@ -70,17 +70,34 @@ class MukhychWorld {
     }, { passive: true });
   }
 
-  turnCamera(delta, isSharp = false) {
-    this.cameraAngle = Math.max(-100, Math.min(100, this.cameraAngle + delta));
+   turnCamera(delta) {
+    // Если сейчас смотрим за спину — любой поворот возвращает обратно в комнату
+    if (this.isLookingBack) {
+      this.isLookingBack = false;
+      this.cameraAngle = delta > 0 ? -70 : 70; // Выходим с соответствующего края комнаты
+      document.getElementById('behindBackLayer').style.display = 'none';
+      document.getElementById('roomWorldLayer').style.display = 'block';
+    } else {
+      this.cameraAngle += delta;
+
+      // Если перекрутили за край комнаты (> 100 или < -100) — поворачиваемся назад на 180°
+      if (this.cameraAngle > 100 || this.cameraAngle < -100) {
+        this.isLookingBack = true;
+        const backEl = document.getElementById('behindBackLayer');
+        if (this.checkAsset('assets/room_back.png')) {
+          backEl.style.backgroundImage = "url('assets/room_back.png')";
+          backEl.classList.remove('placeholder-room');
+        }
+        document.getElementById('roomWorldLayer').style.display = 'none';
+        backEl.style.display = 'block';
+        return;
+      }
+    }
+
     const roomLayer = document.getElementById('roomWorldLayer');
     if (roomLayer) {
       roomLayer.style.transform = `translateX(${-this.cameraAngle * 0.25}%)`;
     }
-
-    if (isSharp && this.mukhych.state === 'hidden_behind') {
-      this.onCaughtBehindBack();
-    }
-  }
 
   onCaughtBehindBack() {
     this.mukhych.state = 'walking';
