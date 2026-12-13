@@ -28,6 +28,11 @@
       <div id="mukhychSprite" class="placeholder-sprite"></div>
     </div>
 
+    <!-- Сцена ЗА СПИНОЙ (появляется при развороте назад) -->
+    <div id="behindBackLayer" class="placeholder-room" style="display:none; position:absolute; inset:0; background-size:cover; background-position:center;">
+      <div class="room-label">ЗА СПИНОЙ (assets/room_back.png)</div>
+    </div>
+
     <!-- Кнопки поворота взгляда (дублируют свайпы для удобства на ПК и телефоне) -->
     <button class="look-btn left" onclick="window.mukhychWorld.turnCamera(-35, true)">◀ ВЛЕВО</button>
     <button class="look-btn right" onclick="window.mukhychWorld.turnCamera(35, true)">ВПРАВО ▶</button>
