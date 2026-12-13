@@ -146,12 +146,15 @@ class MukhychWorld {
         if (dist < 1.2) {
           this.mukhych.state = 'idle';
         } else {
-                   if (Math.abs(dx) >= Math.abs(dy) * 0.8) {
+                             if (Math.abs(dx) > 0.2) {
+            this.mukhych.facing = dx > 0 ? -1 : 1; // dx > 0 (идет вправо) -> отражаем (-1); dx < 0 (влево) -> оригинал (1)
+          }
+          if (Math.abs(dx) >= Math.abs(dy) * 0.8) {
             this.mukhych.direction = 'side';
-            if (Math.abs(dx) > 0.2) this.mukhych.facing = dx > 0 ? -1 : 1;
           } else {
             this.mukhych.direction = dy > 0 ? 'front' : 'back';
           }
+
           this.mukhych.x += (dx / dist) * currentSpeed;
           this.mukhych.y += (dy / dist) * (currentSpeed * 0.75);
         }
@@ -183,13 +186,10 @@ class MukhychWorld {
     const perspectiveX = 50 + (this.mukhych.x - 50) * (0.55 + 0.45 * depthFactor);
 
     // Зеркалим по горизонтали только если он стоит/идет боком
-    const flipX = this.mukhych.direction === 'side' ? this.mukhych.facing : 1;
-
-    spriteEl.style.left = `${perspectiveX}%`;
+        spriteEl.style.left = `${perspectiveX}%`;
     spriteEl.style.bottom = `${bottomPos}%`;
     spriteEl.style.zIndex = Math.round(10 + depthFactor * 50);
     spriteEl.style.transformOrigin = 'bottom center';
-    spriteEl.style.transform = `translateX(-50%) scale(${scale * flipX}, ${scale})`;
 
     if (this.mukhych.state === 'hidden_behind' || this.mukhych.state === 'under_bed') {
       spriteEl.style.display = 'none';
@@ -198,7 +198,6 @@ class MukhychWorld {
       spriteEl.style.display = 'flex';
     }
 
-    // Выбираем нужный набор кадров (с автоматическим откатом на side/front, если спина ещё не нарисована)
     let frames = [];
     const dir = this.mukhych.direction;
     if (this.mukhych.state === 'walking') {
@@ -210,6 +209,13 @@ class MukhychWorld {
     }
 
     const currentPath = frames[this.mukhych.animFrame % frames.length];
+
+    // Отражаем спрайт, только если сейчас показывается боковой кадр (walk_1..4 или idle_side)
+    const isSideSprite = currentPath.includes('walk_') || currentPath.includes('idle_side');
+    const flipX = isSideSprite ? this.mukhych.facing : 1;
+
+    spriteEl.style.transform = `translateX(-50%) scale(${scale * flipX}, ${scale})`;
+
 
     if (this.checkAsset(currentPath)) {
       spriteEl.innerHTML = `<img src="${currentPath}" alt="Мухыч">`;
