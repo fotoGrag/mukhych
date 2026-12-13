@@ -148,7 +148,7 @@ class MukhychWorld {
         } else {
                    if (Math.abs(dx) >= Math.abs(dy) * 0.8) {
             this.mukhych.direction = 'side';
-            if (Math.abs(dx) > 0.2) this.mukhych.facing = dx > 0 ? 1 : -1;
+            if (Math.abs(dx) > 0.2) this.mukhych.facing = dx > 0 ? -1 : 1;
           } else {
             this.mukhych.direction = dy > 0 ? 'front' : 'back';
           }
