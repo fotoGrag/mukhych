@@ -7,11 +7,11 @@ const BedroomLocation = {
     back: 'assets/room_back.png'
   },
 
-   perspective: {
-    floorTopPercent: 33,
-    floorBottomPercent: 0,
-    minScale: 0.79,
-    maxScale: 1.55
+    perspective: {
+    floorTopPercent: 33,     // Высота плинтуса у задней стены
+    floorBottomPercent: -65, // Уводим "пол" под экран — при приближении ноги уходят за край, остается только торс и голова!
+    minScale: 0.88,          // Размер у задней стены
+    maxScale: 2.65           // Сильный зум вплотную к камере (без новых спрайтов)
   },
 
   walkBounds: {
@@ -19,6 +19,16 @@ const BedroomLocation = {
     maxX: 86,
     minY: 0,
     maxY: 100
+  },
+  // Визуальные настройки мебели (легко подставить свои спрайты)
+  furnitureVisuals: {
+    sofa: {
+      sprite: 'assets/sofa.png', // Положишь сюда рисунок дивана, когда нарисуешь
+      x: 22,                     // Позиция слева (% — если поставить 10-15, край дивана красиво уйдет за экран)
+      y: 45,                     // Глубина в комнате (0 = у задней стены, 100 = вплотную к камере)
+      width: '55vh',             // Ширина дивана (может заходить за края экрана)
+      height: '32vh'
+    }
   },
 
 
@@ -94,67 +104,88 @@ const BedroomLocation = {
     this.saveRoomState();
   },
 
-  async onTick(world, brainState) {
+    async onTick(world, brainState) {
     if (!brainState) return;
     const traits = brainState.personalityTraits || [];
     const budget = brainState.budget ?? 100;
     const collectorsActive = Boolean(brainState.collectorsAtDoor);
 
-    // 1. Судьба предметов в зависимости от ценности (value) и бюджета
-    if (Math.random() < 0.15) {
-      const inRoom = this.state.items.filter(i => i.status === 'in_room');
+    // 1. ВЗАИМОДЕЙСТВИЕ С ДИВАНОМ: Подходит и пинает его (если психует или злой)
+    const sofaItem = this.state.items.find(i => i.id === 'sofa');
+    if (sofaItem && sofaItem.status === 'in_room' && brainState.mood === 'extremely_negative' && Math.random() < 0.25) {
+      // Отправляем Мухыча прямо к дивану
+      world.mukhych.state = 'walking';
+      world.mukhych.targetX = this.furnitureVisuals.sofa.x + 15;
+      world.mukhych.targetY = this.furnitureVisuals.sofa.y;
 
-      // ОСТРЫЙ КРИЗИС (бюджет <= 15 или пришли коллекторы) -> выносит ценную мебель (value >= 80)
+      // Через пару секунд, когда дойдет — пинает и сдвигает диван
+      setTimeout(() => {
+        if (sofaItem.status !== 'in_room') return;
+        this.state.furnitureLayout = this.state.furnitureLayout === 'normal' ? 'shifted' : 'normal';
+        this.saveRoomState();
+        this.renderRoomObjects();
+        world.showSubtitle('*с глухим стуком пнул диван*');
+      }, 2200);
+    }
+
+        // 2. Экономика и судьба предметов (не чаще раза в 10 минут и с низким шансом)
+    const now = Date.now();
+    const lastTrade = this.state.lastItemActionTime || 0;
+    const tenMinutes = 10 * 60 * 1000;
+
+    if (now - lastTrade > tenMinutes && Math.random() < 0.03) {
+      const inRoom = this.state.items.filter(i => i.status === 'in_room');
+      let changed = false;
+
       if (budget <= 15 || collectorsActive) {
         const heavyItems = inRoom.filter(i => i.group === 'furniture' && i.value >= 80);
         if (heavyItems.length > 0 && Math.random() < 0.4) {
-          const item = heavyItems[Math.floor(Math.random() * heavyItems.length)];
-          item.status = 'sold';
+          heavyItems[Math.floor(Math.random() * heavyItems.length)].status = 'sold';
+          changed = true;
         }
-      }
-      // НАЧАЛЬНАЯ НЕХВАТКА ДЕНЕГ (budget < 45) -> продает вещи средней/низкой ценности (хобби)
-      else if (budget < 45) {
+      } else if (budget < 45) {
         const affordableToSell = inRoom.filter(i => i.group === 'hobby' && i.value <= 60);
         if (affordableToSell.length > 0) {
-          const item = affordableToSell[Math.floor(Math.random() * affordableToSell.length)];
-          item.status = 'sold';
+          affordableToSell[Math.floor(Math.random() * affordableToSell.length)].status = 'sold';
+          changed = true;
         }
-      }
-      // ИМПУЛЬСИВНАЯ ХОТЕЛКА (например, катушка для пленки) -> сливает самую дешевую мелочь (value <= 20)
-      else if (Math.random() < 0.12) {
+      } else if (Math.random() < 0.15) {
         const cheapItems = inRoom.filter(i => i.value <= 20);
         if (cheapItems.length > 0) {
-          const item = cheapItems[Math.floor(Math.random() * cheapItems.length)];
-          item.status = 'sold';
+          cheapItems[Math.floor(Math.random() * cheapItems.length)].status = 'sold';
+          changed = true;
         }
-      }
-      // БЮДЖЕТ В НОРМЕ -> чистюля уносит вещи категории hobby в кладовку
-      else if (traits.includes('neat_freak') || Math.random() < 0.08) {
+      } else if (traits.includes('neat_freak') || Math.random() < 0.1) {
         const roomHobbies = inRoom.filter(i => i.group === 'hobby');
         if (roomHobbies.length > 0) {
-          const item = roomHobbies[Math.floor(Math.random() * roomHobbies.length)];
-          item.status = 'in_closet';
+          roomHobbies[Math.floor(Math.random() * roomHobbies.length)].status = 'in_closet';
+          changed = true;
         }
       }
 
-      this.saveRoomState();
-      this.renderRoomObjects();
+      if (changed) {
+        this.state.lastItemActionTime = now;
+        this.saveRoomState();
+        this.renderRoomObjects();
+      }
     }
 
-    // 2. Перестановка или баррикада
-    if (collectorsActive && this.state.furnitureLayout !== 'barricade' && Math.random() < 0.3) {
-      this.state.furnitureLayout = 'barricade';
-      this.saveRoomState();
-      this.renderRoomObjects();
-      world.showSubtitle('*двигает мебель к двери*');
-    } else if (brainState.mood === 'extremely_negative' && Math.random() < 0.15) {
-      this.state.furnitureLayout = this.state.furnitureLayout === 'normal' ? 'shifted' : 'normal';
-      this.saveRoomState();
-      this.renderRoomObjects();
-      world.showSubtitle('*с грохотом сдвинул мебель*');
+
+     // 3. Баррикада спальни ОТ ИГРОКА (пока отключено; сработает только когда игрок в другой комнате)
+    const ENABLE_PLAYER_BARRICADE = false;
+    const playerInBedroom = !world.playerRoom || world.playerRoom === 'bedroom';
+
+    if (ENABLE_PLAYER_BARRICADE && !playerInBedroom && this.state.furnitureLayout !== 'barricade') {
+      const canBarricade = false; // TODO: подставить нужные черты/состояния (не зависит от вражды)
+      if (canBarricade && Math.random() < 0.02) {
+        this.state.furnitureLayout = 'barricade';
+        this.saveRoomState();
+        this.renderRoomObjects();
+      }
     }
 
-    // 3. Наклеивание фото из Obsidian на стену
+
+    // 4. Наклеивание фото из Obsidian на стену
     if (Math.random() < 0.25 && window.mukhychMemory) {
       const images = await window.mukhychMemory.getAllImages();
       if (images.length > 0 && this.state.wallStickers.length < 8) {
@@ -187,6 +218,55 @@ const BedroomLocation = {
     }
     propsContainer.innerHTML = '';
 
+    // 1. Рендерим ДИВАН (если он еще в комнате и не продан)
+    const sofaItem = this.state.items.find(i => i.id === 'sofa');
+    if (sofaItem && sofaItem.status === 'in_room') {
+      const cfg = this.furnitureVisuals.sofa;
+      const depth = cfg.y / 100;
+      const p = this.perspective;
+      const bottomPos = p.floorTopPercent - depth * (p.floorTopPercent - p.floorBottomPercent);
+
+      // Сдвиг и наклон дивана после пинка или при баррикаде
+      let shiftX = 0;
+      let rot = 0;
+      if (this.state.furnitureLayout === 'shifted') {
+        shiftX = 6; // Сдвинулся в сторону от пинка
+        rot = -3;
+      } else if (this.state.furnitureLayout === 'barricade') {
+        shiftX = 28; // Перегородил проход
+        rot = 8;
+      }
+
+      const sofaEl = document.createElement('div');
+      sofaEl.id = 'bedroomSofaObj';
+      sofaEl.style.cssText = `
+        position: absolute;
+        left: ${cfg.x + shiftX}%;
+        bottom: ${Math.max(0, bottomPos)}%;
+        width: ${cfg.width};
+        height: ${cfg.height};
+        transform: translateX(-50%) rotate(${rot}deg);
+        transition: left 0.35s cubic-bezier(0.2, 1.4, 0.4, 1), transform 0.35s ease;
+        z-index: ${Math.round(10 + depth * 50)};
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+      `;
+
+      // Если картинка assets/sofa.png уже есть — покажем её, иначе аккуратную тетрадную заглушку
+      if (window.mukhychWorld && window.mukhychWorld.checkAsset(cfg.sprite)) {
+        sofaEl.innerHTML = `<img src="${cfg.sprite}" style="width:100%; height:100%; object-fit:contain;" alt="Диван">`;
+      } else {
+        sofaEl.innerHTML = `
+          <div style="width:100%; height:70%; border:2px dashed #5c5449; background:rgba(24,22,20,0.65); color:#a89984; display:flex; align-items:center; justify-content:center; font-size:12px;">
+            [ДИВАН: ${this.state.furnitureLayout}]
+          </div>
+        `;
+      }
+      propsContainer.appendChild(sofaEl);
+    }
+
+    // 2. Рендерим наклеенные фото из Obsidian
     if (this.state.wallStickers.length > 0 && window.mukhychMemory) {
       const savedImages = await window.mukhychMemory.getAllImages();
       const imgMap = Object.fromEntries(savedImages.map(i => [i.fileName, i.url]));
@@ -225,4 +305,5 @@ const BedroomLocation = {
 if (window.mukhychWorld) {
   window.mukhychWorld.registerRoom(BedroomLocation);
 }
+
 
