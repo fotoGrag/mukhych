@@ -7,11 +7,20 @@ const BedroomLocation = {
     back: 'assets/room_back.png'
   },
 
-    perspective: {
-    floorTopPercent: 33,     // Высота плинтуса у задней стены
-    floorBottomPercent: -65, // Уводим "пол" под экран — при приближении ноги уходят за край, остается только торс и голова!
-    minScale: 0.88,          // Размер у задней стены
-    maxScale: 2.65           // Сильный зум вплотную к камере (без новых спрайтов)
+    // Перспектива ПЕРЕДНЕГО фона (глубокая комната с окном)
+  perspective: {
+    floorTopPercent: 33,
+    floorBottomPercent: -65,
+    minScale: 0.88,
+    maxScale: 2.65
+  },
+
+  // Перспектива ЗАДНЕГО фона (стена близко к игроку, где стоит диван)
+  backPerspective: {
+    floorTopPercent: 18,     // Низкий плинтус как на 1-м скрине
+    floorBottomPercent: -65,
+    minScale: 1.45,          // Минимальный размер у этой стены крупнее, так как стена близко!
+    maxScale: 2.65           // Максимальный размер впритык — такой же, как спереди
   },
 
   walkBounds: {
@@ -20,16 +29,26 @@ const BedroomLocation = {
     minY: 0,
     maxY: 100
   },
-  // Визуальные настройки мебели (легко подставить свои спрайты)
+
+  // Более строгие границы для узкого пространства у задней стены
+  backWalkBounds: {
+    minX: 25,
+    maxX: 75,
+    minY: 10,
+    maxY: 90
+  },
+
   furnitureVisuals: {
     sofa: {
-      sprite: 'assets/sofa.png', // Положишь сюда рисунок дивана, когда нарисуешь
-      x: 22,                     // Позиция слева (% — если поставить 10-15, край дивана красиво уйдет за экран)
-      y: 45,                     // Глубина в комнате (0 = у задней стены, 100 = вплотную к камере)
-      width: '55vh',             // Ширина дивана (может заходить за края экрана)
-      height: '32vh'
+      side: 'back',              // Диван стоит у ЗАДНЕЙ стены (виден, когда оборачиваешься назад!)
+      sprite: 'assets/sofa.png',
+      x: 50,                     // По центру задней стены
+      y: 5,                      // Вплотную к задней стене
+      width: '105vh',            // Большой диван почти во всю ширину стены
+      height: '58vh'
     }
   },
+
 
 
   // Базовое состояние спальни при старте периода
@@ -124,7 +143,6 @@ const BedroomLocation = {
         this.state.furnitureLayout = this.state.furnitureLayout === 'normal' ? 'shifted' : 'normal';
         this.saveRoomState();
         this.renderRoomObjects();
-        world.showSubtitle('*с глухим стуком пнул диван*');
       }, 2200);
     }
 
@@ -218,13 +236,17 @@ const BedroomLocation = {
     }
     propsContainer.innerHTML = '';
 
-    // 1. Рендерим ДИВАН (если он еще в комнате и не продан)
+      // 1. Рендерим ДИВАН (только если он в комнате И игрок повернут к нужной стороне стены)
+    const isBack = Boolean(window.mukhychWorld?.isLookingBack);
     const sofaItem = this.state.items.find(i => i.id === 'sofa');
-    if (sofaItem && sofaItem.status === 'in_room') {
+    const sofaSideMatch = (this.furnitureVisuals.sofa.side === 'back') === isBack;
+
+    if (sofaItem && sofaItem.status === 'in_room' && sofaSideMatch) {
       const cfg = this.furnitureVisuals.sofa;
       const depth = cfg.y / 100;
-      const p = this.perspective;
+      const p = isBack ? this.backPerspective : this.perspective;
       const bottomPos = p.floorTopPercent - depth * (p.floorTopPercent - p.floorBottomPercent);
+
 
       // Сдвиг и наклон дивана после пинка или при баррикаде
       let shiftX = 0;

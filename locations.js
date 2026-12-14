@@ -1,11 +1,10 @@
 class MukhychWorld {
   constructor() {
-    this.rooms = {}; // Реестр всех загруженных комнат
+    this.rooms = {};
     this.currentRoom = null;
     this.cameraAngle = 0;
     this.isLookingBack = false;
 
-    // Базовые спрайты самого Мухыча (общие для всех комнат)
     this.mukhychSprites = {
       idle: {
         front: ['assets/idle_front.png'],
@@ -44,7 +43,6 @@ class MukhychWorld {
     this.startLoop();
   }
 
-  // Регистрация комнаты из папки rooms/
   registerRoom(roomConfig) {
     this.rooms[roomConfig.id] = roomConfig;
     if (!this.currentRoom) {
@@ -52,7 +50,6 @@ class MukhychWorld {
     }
   }
 
-  // Переключение на нужную локацию
   loadRoom(roomId) {
     const room = this.rooms[roomId];
     if (!room) {
@@ -77,7 +74,6 @@ class MukhychWorld {
       }
     }
 
-    // Если у комнаты есть своя инициализация (мебель, бардак от черт характера, наклейки)
     if (typeof room.onEnter === 'function') {
       room.onEnter(this, window.mukhychBrain?.state);
     }
@@ -85,19 +81,20 @@ class MukhychWorld {
     this.renderSprite();
   }
 
-    checkAsset(path) {
+  checkAsset(path) {
     if (!path) return false;
     if (this.loadedAssets[path] !== undefined) return this.loadedAssets[path];
     const img = new Image();
     img.onload = () => {
       this.loadedAssets[path] = true;
-      // Если загрузился фон текущей комнаты — сразу ставим его на экран
-      if (this.currentRoom && this.currentRoom.assets.bg === path) {
-        const bgEl = document.getElementById('roomWorldLayer');
-        if (bgEl) {
-          bgEl.style.backgroundImage = `url('${path}')`;
-          bgEl.classList.remove('placeholder-room');
-        }
+      const bgEl = document.getElementById('roomWorldLayer');
+      if (!bgEl || !this.currentRoom) return;
+      if (!this.isLookingBack && this.currentRoom.assets.bg === path) {
+        bgEl.style.backgroundImage = `url('${path}')`;
+        bgEl.classList.remove('placeholder-room');
+      } else if (this.isLookingBack && this.currentRoom.assets.back === path) {
+        bgEl.style.backgroundImage = `url('${path}')`;
+        bgEl.classList.remove('placeholder-room');
       }
     };
     img.onerror = () => { this.loadedAssets[path] = false; };
@@ -126,33 +123,48 @@ class MukhychWorld {
   turnCamera(delta) {
     if (!this.currentRoom) return;
 
+    const bgEl = document.getElementById('roomWorldLayer');
+    const backEl = document.getElementById('behindBackLayer');
+
     if (this.isLookingBack) {
       this.isLookingBack = false;
       this.cameraAngle = delta > 0 ? -70 : 70;
-      document.getElementById('behindBackLayer').style.display = 'none';
-      document.getElementById('roomWorldLayer').style.display = 'block';
+      if (backEl) backEl.style.display = 'none';
+      if (bgEl) {
+        bgEl.style.display = 'block';
+        if (this.checkAsset(this.currentRoom.assets.bg)) {
+          bgEl.style.backgroundImage = `url('${this.currentRoom.assets.bg}')`;
+        }
+      }
     } else {
       this.cameraAngle += delta;
 
       if (this.cameraAngle > 100 || this.cameraAngle < -100) {
         this.isLookingBack = true;
-        const backEl = document.getElementById('behindBackLayer');
-        const backAsset = this.currentRoom.assets.back;
-
-        if (backAsset && this.checkAsset(backAsset)) {
-          backEl.style.backgroundImage = `url('${backAsset}')`;
-          backEl.classList.remove('placeholder-room');
+        if (backEl) backEl.style.display = 'none';
+        if (bgEl) {
+          bgEl.style.display = 'block';
+          bgEl.style.transform = 'translateX(0%)';
+          const backAsset = this.currentRoom.assets.back;
+          if (backAsset && this.checkAsset(backAsset)) {
+            bgEl.style.backgroundImage = `url('${backAsset}')`;
+          }
         }
-        document.getElementById('roomWorldLayer').style.display = 'none';
-        backEl.style.display = 'block';
+        if (typeof this.currentRoom.renderRoomObjects === 'function') {
+          this.currentRoom.renderRoomObjects();
+        }
+        this.renderSprite();
         return;
       }
     }
 
-    const roomLayer = document.getElementById('roomWorldLayer');
-    if (roomLayer) {
-      roomLayer.style.transform = `translateX(${-this.cameraAngle * 0.25}%)`;
+    if (bgEl) {
+      bgEl.style.transform = `translateX(${-this.cameraAngle * 0.25}%)`;
     }
+    if (typeof this.currentRoom.renderRoomObjects === 'function') {
+      this.currentRoom.renderRoomObjects();
+    }
+    this.renderSprite();
   }
 
   showSubtitle(text) {
@@ -164,7 +176,6 @@ class MukhychWorld {
       this.subTimer = setTimeout(() => { sub.style.opacity = '0'; }, 3500);
     }
   }
-
   pickNewWalkTarget() {
     if (!this.currentRoom) return;
     if (this.mukhych.state === 'hidden_behind' || this.mukhych.state === 'under_bed') return;
@@ -174,7 +185,10 @@ class MukhychWorld {
       return;
     }
 
-    const bounds = this.currentRoom.walkBounds || { minX: 18, maxX: 82, minY: 0, maxY: 100 };
+    const bounds = (this.isLookingBack && this.currentRoom.backWalkBounds)
+      ? this.currentRoom.backWalkBounds
+      : (this.currentRoom.walkBounds || { minX: 18, maxX: 82, minY: 0, maxY: 100 });
+
     this.mukhych.state = 'walking';
     this.mukhych.targetX = Math.floor(Math.random() * (bounds.maxX - bounds.minX)) + bounds.minX;
     this.mukhych.targetY = Math.floor(Math.random() * (bounds.maxY - bounds.minY)) + bounds.minY;
@@ -247,12 +261,14 @@ class MukhychWorld {
     if (!spriteEl || !this.currentRoom) return;
 
     const depthFactor = Math.max(0, Math.min(1, this.mukhych.y / 100));
-    const p = this.currentRoom.perspective || {
-      floorTopPercent: 34,
-      floorBottomPercent: 0,
-      minScale: 0.45,
-      maxScale: 1.75
-    };
+    const p = (this.isLookingBack && this.currentRoom.backPerspective)
+      ? this.currentRoom.backPerspective
+      : (this.currentRoom.perspective || {
+          floorTopPercent: 34,
+          floorBottomPercent: 0,
+          minScale: 0.45,
+          maxScale: 1.75
+        });
 
     const bottomPos = p.floorTopPercent - depthFactor * (p.floorTopPercent - p.floorBottomPercent);
     const scale = p.minScale + depthFactor * (p.maxScale - p.minScale);
