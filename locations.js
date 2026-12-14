@@ -68,6 +68,7 @@ class MukhychWorld {
         if (bgEl) {
       bgEl.style.display = 'block';
       bgEl.style.width = '150%';
+      bgEl.style.left = '-25%';
       bgEl.style.transform = 'translateX(0%)';
       if (this.checkAsset(room.assets.bg)) {
         bgEl.style.backgroundImage = `url('${room.assets.bg}')`;
@@ -134,6 +135,7 @@ class MukhychWorld {
       if (bgEl) {
         bgEl.style.display = 'block';
         bgEl.style.width = '150%'; // Возвращаем панорамную ширину для переднего фона
+        bgEl.style.left = '-25%';
         if (this.checkAsset(this.currentRoom.assets.bg)) {
           bgEl.style.backgroundImage = `url('${this.currentRoom.assets.bg}')`;
         }
@@ -146,13 +148,15 @@ class MukhychWorld {
         if (backEl) backEl.style.display = 'none';
         if (bgEl) {
           bgEl.style.display = 'block';
-          bgEl.style.width = '100%'; // Обычная ширина экрана для заднего фона, чтобы пол не обрезался!
+          bgEl.style.width = '100%';
+          bgEl.style.left = '0%';
           bgEl.style.transform = 'translateX(0%)';
           const backAsset = this.currentRoom.assets.back;
           if (backAsset && this.checkAsset(backAsset)) {
             bgEl.style.backgroundImage = `url('${backAsset}')`;
           }
         }
+
         if (typeof this.currentRoom.renderRoomObjects === 'function') {
           this.currentRoom.renderRoomObjects();
         }
