@@ -109,7 +109,6 @@ const BedroomLocation = {
         if (heavyItems.length > 0 && Math.random() < 0.4) {
           const item = heavyItems[Math.floor(Math.random() * heavyItems.length)];
           item.status = 'sold';
-          world.showSubtitle(`*вынес из спальни: ${this.getItemDisplayName(item).toLowerCase()}*`);
         }
       }
       // НАЧАЛЬНАЯ НЕХВАТКА ДЕНЕГ (budget < 45) -> продает вещи средней/низкой ценности (хобби)
@@ -118,7 +117,6 @@ const BedroomLocation = {
         if (affordableToSell.length > 0) {
           const item = affordableToSell[Math.floor(Math.random() * affordableToSell.length)];
           item.status = 'sold';
-          world.showSubtitle(`Продал ${this.getItemDisplayName(item).toLowerCase()} (надо закрыть долги).`);
         }
       }
       // ИМПУЛЬСИВНАЯ ХОТЕЛКА (например, катушка для пленки) -> сливает самую дешевую мелочь (value <= 20)
@@ -127,7 +125,6 @@ const BedroomLocation = {
         if (cheapItems.length > 0) {
           const item = cheapItems[Math.floor(Math.random() * cheapItems.length)];
           item.status = 'sold';
-          world.showSubtitle(`Продал ${this.getItemDisplayName(item).toLowerCase()} (захотелось купить катушку для пленки).`);
         }
       }
       // БЮДЖЕТ В НОРМЕ -> чистюля уносит вещи категории hobby в кладовку
@@ -136,7 +133,6 @@ const BedroomLocation = {
         if (roomHobbies.length > 0) {
           const item = roomHobbies[Math.floor(Math.random() * roomHobbies.length)];
           item.status = 'in_closet';
-          world.showSubtitle(`*унес ${this.getItemDisplayName(item).toLowerCase()} в кладовку*`);
         }
       }
 

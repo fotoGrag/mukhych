@@ -85,11 +85,21 @@ class MukhychWorld {
     this.renderSprite();
   }
 
-  checkAsset(path) {
+    checkAsset(path) {
     if (!path) return false;
     if (this.loadedAssets[path] !== undefined) return this.loadedAssets[path];
     const img = new Image();
-    img.onload = () => { this.loadedAssets[path] = true; };
+    img.onload = () => {
+      this.loadedAssets[path] = true;
+      // Если загрузился фон текущей комнаты — сразу ставим его на экран
+      if (this.currentRoom && this.currentRoom.assets.bg === path) {
+        const bgEl = document.getElementById('roomWorldLayer');
+        if (bgEl) {
+          bgEl.style.backgroundImage = `url('${path}')`;
+          bgEl.classList.remove('placeholder-room');
+        }
+      }
+    };
     img.onerror = () => { this.loadedAssets[path] = false; };
     img.src = path;
     this.loadedAssets[path] = false;
