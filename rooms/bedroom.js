@@ -7,19 +7,20 @@ const BedroomLocation = {
     back: 'assets/room_back.png'
   },
 
-  perspective: {
-    floorTopPercent: 34,
+   perspective: {
+    floorTopPercent: 33,
     floorBottomPercent: 0,
-    minScale: 0.45,
-    maxScale: 1.75
+    minScale: 0.79,
+    maxScale: 1.55
   },
 
   walkBounds: {
-    minX: 18,
-    maxX: 82,
+    minX: 14,
+    maxX: 86,
     minY: 0,
     maxY: 100
   },
+
 
   // Базовое состояние спальни при старте периода
   state: JSON.parse(localStorage.getItem('mukhych_bedroom_state')) || {
