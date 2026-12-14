@@ -65,8 +65,9 @@ class MukhychWorld {
     const backEl = document.getElementById('behindBackLayer');
 
     if (backEl) backEl.style.display = 'none';
-    if (bgEl) {
+        if (bgEl) {
       bgEl.style.display = 'block';
+      bgEl.style.width = '150%';
       bgEl.style.transform = 'translateX(0%)';
       if (this.checkAsset(room.assets.bg)) {
         bgEl.style.backgroundImage = `url('${room.assets.bg}')`;
@@ -120,7 +121,7 @@ class MukhychWorld {
     }, { passive: true });
   }
 
-  turnCamera(delta) {
+   turnCamera(delta) {
     if (!this.currentRoom) return;
 
     const bgEl = document.getElementById('roomWorldLayer');
@@ -132,6 +133,7 @@ class MukhychWorld {
       if (backEl) backEl.style.display = 'none';
       if (bgEl) {
         bgEl.style.display = 'block';
+        bgEl.style.width = '150%'; // Возвращаем панорамную ширину для переднего фона
         if (this.checkAsset(this.currentRoom.assets.bg)) {
           bgEl.style.backgroundImage = `url('${this.currentRoom.assets.bg}')`;
         }
@@ -144,6 +146,7 @@ class MukhychWorld {
         if (backEl) backEl.style.display = 'none';
         if (bgEl) {
           bgEl.style.display = 'block';
+          bgEl.style.width = '100%'; // Обычная ширина экрана для заднего фона, чтобы пол не обрезался!
           bgEl.style.transform = 'translateX(0%)';
           const backAsset = this.currentRoom.assets.back;
           if (backAsset && this.checkAsset(backAsset)) {
@@ -176,16 +179,33 @@ class MukhychWorld {
       this.subTimer = setTimeout(() => { sub.style.opacity = '0'; }, 3500);
     }
   }
+
   pickNewWalkTarget() {
     if (!this.currentRoom) return;
     if (this.mukhych.state === 'hidden_behind' || this.mukhych.state === 'under_bed') return;
+
+    if (!this.mukhych.zone) this.mukhych.zone = 'front';
 
     if (Math.random() < 0.4) {
       this.mukhych.state = 'idle';
       return;
     }
 
-    const bounds = (this.isLookingBack && this.currentRoom.backWalkBounds)
+    // Шанс 30%, что Мухыч решит перейти в другую половину комнаты (мимо игрока сбоку)
+    if (Math.random() < 0.30) {
+      this.mukhych.state = 'walking';
+      this.mukhych.switchingZone = true;
+      // Обходит голову игрока строго слева (15..30) или справа (70..85)
+      this.mukhych.targetX = Math.random() < 0.5
+        ? Math.floor(Math.random() * 15) + 15
+        : Math.floor(Math.random() * 15) + 70;
+      this.mukhych.targetY = 100; // Идет мимо камеры!
+      return;
+    }
+
+    this.mukhych.switchingZone = false;
+    const isBackZone = this.mukhych.zone === 'back';
+    const bounds = (isBackZone && this.currentRoom.backWalkBounds)
       ? this.currentRoom.backWalkBounds
       : (this.currentRoom.walkBounds || { minX: 18, maxX: 82, minY: 0, maxY: 100 });
 
@@ -201,12 +221,12 @@ class MukhychWorld {
 
     setInterval(() => {
       if (!this.currentRoom) return;
+      if (!this.mukhych.zone) this.mukhych.zone = 'front';
 
       if (Math.random() < 0.008) {
         this.pickNewWalkTarget();
       }
 
-      // Даем самой комнате шанс запустить уникальное действие (перестановка мебели, наклейка фото и т.д.)
       if (typeof this.currentRoom.onTick === 'function' && Math.random() < 0.003) {
         this.currentRoom.onTick(this, window.mukhychBrain?.state);
       }
@@ -220,8 +240,20 @@ class MukhychWorld {
         const dist = Math.hypot(dx, dy);
 
         if (dist < 1.2) {
-          this.mukhych.state = 'idle';
-          stepDistanceAccum = 0;
+          // Если шел на переход в другую половину комнаты — перекидываем его за спину/вперед!
+          if (this.mukhych.switchingZone) {
+            this.mukhych.switchingZone = false;
+            this.mukhych.zone = this.mukhych.zone === 'front' ? 'back' : 'front';
+            this.mukhych.y = 85; // Выходит сбоку в новой половине комнаты
+            const nextBounds = this.mukhych.zone === 'back'
+              ? (this.currentRoom.backWalkBounds || { minX: 25, maxX: 75, minY: 10, maxY: 85 })
+              : (this.currentRoom.walkBounds || { minX: 18, maxX: 82, minY: 0, maxY: 95 });
+            this.mukhych.targetX = Math.floor(Math.random() * (nextBounds.maxX - nextBounds.minX)) + nextBounds.minX;
+            this.mukhych.targetY = Math.floor(Math.random() * (nextBounds.maxY - nextBounds.minY)) + nextBounds.minY;
+          } else {
+            this.mukhych.state = 'idle';
+            stepDistanceAccum = 0;
+          }
           this.renderSprite();
         } else {
           if (Math.abs(dx) > 0.2) {
@@ -260,6 +292,16 @@ class MukhychWorld {
     const spriteEl = document.getElementById('mukhychSprite');
     if (!spriteEl || !this.currentRoom) return;
 
+    if (!this.mukhych.zone) this.mukhych.zone = 'front';
+    const isVisibleInCurrentView = (this.mukhych.zone === 'back') === this.isLookingBack;
+
+    if (!isVisibleInCurrentView || this.mukhych.state === 'hidden_behind' || this.mukhych.state === 'under_bed') {
+      spriteEl.style.display = 'none';
+      return;
+    } else {
+      spriteEl.style.display = 'flex';
+    }
+
     const depthFactor = Math.max(0, Math.min(1, this.mukhych.y / 100));
     const p = (this.isLookingBack && this.currentRoom.backPerspective)
       ? this.currentRoom.backPerspective
@@ -278,13 +320,6 @@ class MukhychWorld {
     spriteEl.style.bottom = `${bottomPos}%`;
     spriteEl.style.zIndex = Math.round(10 + depthFactor * 50);
     spriteEl.style.transformOrigin = 'bottom center';
-
-    if (this.mukhych.state === 'hidden_behind' || this.mukhych.state === 'under_bed') {
-      spriteEl.style.display = 'none';
-      return;
-    } else {
-      spriteEl.style.display = 'flex';
-    }
 
     let frames = [];
     const dir = this.mukhych.direction;
@@ -320,3 +355,4 @@ class MukhychWorld {
 }
 
 window.mukhychWorld = new MukhychWorld();
+
