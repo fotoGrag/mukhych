@@ -195,15 +195,15 @@ class MukhychWorld {
       return;
     }
 
-    // Шанс 30%, что Мухыч решит перейти в другую половину комнаты (мимо игрока сбоку)
+      // Шанс 30%, что Мухыч решит перейти в другую половину комнаты (мимо игрока сбоку)
     if (Math.random() < 0.30) {
       this.mukhych.state = 'walking';
       this.mukhych.switchingZone = true;
-      // Обходит голову игрока строго слева (15..30) или справа (70..85)
+      // Обходит голову игрока строго слева (12..25) или справа (75..88)
       this.mukhych.targetX = Math.random() < 0.5
-        ? Math.floor(Math.random() * 15) + 15
-        : Math.floor(Math.random() * 15) + 70;
-      this.mukhych.targetY = 100; // Идет мимо камеры!
+        ? Math.floor(Math.random() * 13) + 12
+        : Math.floor(Math.random() * 13) + 75;
+      this.mukhych.targetY = 118; // Идет вплотную за край кадра, занимая пол-экрана!
       return;
     }
 
@@ -243,12 +243,12 @@ class MukhychWorld {
         const dy = this.mukhych.targetY - this.mukhych.y;
         const dist = Math.hypot(dx, dy);
 
-        if (dist < 1.2) {
-          // Если шел на переход в другую половину комнаты — перекидываем его за спину/вперед!
+               if (dist < 1.2) {
+          // Если шел на переход в другую половину комнаты — перекидываем его за спину/вперед с самого края кадра!
           if (this.mukhych.switchingZone) {
             this.mukhych.switchingZone = false;
             this.mukhych.zone = this.mukhych.zone === 'front' ? 'back' : 'front';
-            this.mukhych.y = 85; // Выходит сбоку в новой половине комнаты
+            this.mukhych.y = 118; // Появляется прямо у края объектива (на пол-экрана) и уходит вглубь!
             const nextBounds = this.mukhych.zone === 'back'
               ? (this.currentRoom.backWalkBounds || { minX: 25, maxX: 75, minY: 10, maxY: 85 })
               : (this.currentRoom.walkBounds || { minX: 18, maxX: 82, minY: 0, maxY: 95 });
@@ -259,6 +259,7 @@ class MukhychWorld {
             stepDistanceAccum = 0;
           }
           this.renderSprite();
+
         } else {
           if (Math.abs(dx) > 0.2) {
             this.mukhych.facing = dx > 0 ? -1 : 1;
@@ -306,7 +307,7 @@ class MukhychWorld {
       spriteEl.style.display = 'flex';
     }
 
-    const depthFactor = Math.max(0, Math.min(1, this.mukhych.y / 100));
+    const depthFactor = Math.max(0, Math.min(1.25, this.mukhych.y / 100));
     const p = (this.isLookingBack && this.currentRoom.backPerspective)
       ? this.currentRoom.backPerspective
       : (this.currentRoom.perspective || {
