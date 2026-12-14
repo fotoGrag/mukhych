@@ -203,7 +203,7 @@ class MukhychWorld {
       this.mukhych.targetX = Math.random() < 0.5
         ? Math.floor(Math.random() * 13) + 12
         : Math.floor(Math.random() * 13) + 75;
-      this.mukhych.targetY = 118; // Идет вплотную за край кадра, занимая пол-экрана!
+      this.mukhych.targetY = 125; // Идет вплотную за край кадра, занимая пол-экрана!
       return;
     }
 
@@ -248,7 +248,7 @@ class MukhychWorld {
           if (this.mukhych.switchingZone) {
             this.mukhych.switchingZone = false;
             this.mukhych.zone = this.mukhych.zone === 'front' ? 'back' : 'front';
-            this.mukhych.y = 118; // Появляется прямо у края объектива (на пол-экрана) и уходит вглубь!
+            this.mukhych.y = 125;
             const nextBounds = this.mukhych.zone === 'back'
               ? (this.currentRoom.backWalkBounds || { minX: 25, maxX: 75, minY: 10, maxY: 85 })
               : (this.currentRoom.walkBounds || { minX: 18, maxX: 82, minY: 0, maxY: 95 });
@@ -307,7 +307,7 @@ class MukhychWorld {
       spriteEl.style.display = 'flex';
     }
 
-    const depthFactor = Math.max(0, Math.min(1.25, this.mukhych.y / 100));
+    const depthFactor = Math.max(0, Math.min(1.3, this.mukhych.y / 100));
     const p = (this.isLookingBack && this.currentRoom.backPerspective)
       ? this.currentRoom.backPerspective
       : (this.currentRoom.perspective || {

@@ -7,20 +7,20 @@ const BedroomLocation = {
     back: 'assets/room_back.png'
   },
 
-    // Перспектива ПЕРЕДНЕГО фона (глубокая комната с окном)
+     // Перспектива ПЕРЕДНЕГО фона
   perspective: {
     floorTopPercent: 33,
-    floorBottomPercent: -65,
+    floorBottomPercent: -45, // Ноги уходят за низ экрана...
     minScale: 0.88,
-    maxScale: 2.65
+    maxScale: 3.1            // ...а за счет огромного масштаба макушка обрежется сверху!
   },
 
-  // Перспектива ЗАДНЕГО фона (стена близко к игроку, где стоит диван)
+  // Перспектива ЗАДНЕГО фона
   backPerspective: {
-    floorTopPercent: 18,     // Низкий плинтус как на 1-м скрине
-    floorBottomPercent: -65,
-    minScale: 1.45,          // Минимальный размер у этой стены крупнее, так как стена близко!
-    maxScale: 2.65           // Максимальный размер впритык — такой же, как спереди
+    floorTopPercent: 18,
+    floorBottomPercent: -45,
+    minScale: 1.45,
+    maxScale: 3.1            // Такой же огромный размер при проходе мимо камеры
   },
 
   walkBounds: {
