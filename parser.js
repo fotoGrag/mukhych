@@ -56,8 +56,10 @@ function renderBrainPanel() {
 
 document.getElementById('savePeriodBtn').addEventListener('click', async () => {
   localStorage.setItem('mukhych_period_start', periodInput.value);
+  localStorage.removeItem('mukhych_bedroom_state'); // <-- Сбрасываем мебель и стены спальни
   window.mukhychBrain.state = window.mukhychBrain.loadState();
   await window.mukhychMemory.clearAllMemory();
+  if (window.mukhychWorld) window.mukhychWorld.loadRoom('bedroom'); // <-- Перезагружаем комнату
   renderBrainPanel();
   await analyzeFromMemory([]);
   alert('Новый период начат! Вся база заметок, фото и музыки прошлого периода стерта.');
@@ -154,6 +156,7 @@ document.getElementById('fileInput').addEventListener('change', async (event) =>
 
   await analyzeFromMemory(blockedNotes);
 });
+
 async function analyzeFromMemory(blockedNotes = []) {
   const savedNotes = await window.mukhychMemory.getAllNotes();
   const savedAudio = await window.mukhychMemory.getAllAudio();
@@ -266,6 +269,10 @@ async function analyzeFromMemory(blockedNotes = []) {
   const songNames = savedAudio.map(t => t.name);
 
   const chosenCam = window.mukhychBrain.decide('favorite_camera', camList, cameraStats);
+  if (chosenCam && typeof BedroomLocation !== 'undefined') {
+    BedroomLocation.setCameraModel(chosenCam); // <-- Передаем выбранную камеру в спальню
+  }
+
   const chosenWord = window.mukhychBrain.decide('trigger_word', wordList, Object.fromEntries(validTriggerWords));
   const chosenSongName = window.mukhychBrain.decide('favorite_song', songNames);
 

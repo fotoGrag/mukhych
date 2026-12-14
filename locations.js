@@ -1,29 +1,12 @@
 class MukhychWorld {
   constructor() {
-    this.currentLocation = 'room';
+    this.rooms = {}; // Реестр всех загруженных комнат
+    this.currentRoom = null;
     this.cameraAngle = 0;
     this.isLookingBack = false;
 
-    this.perspective = {
-      floorTopPercent: 34,
-      floorBottomPercent: 0,
-      minScale: 0.45,
-      maxScale: 1.75
-    };
-
-       this.mukhych = {
-      x: 50,
-      y: 65,
-      targetX: 50,
-      targetY: 65,
-      facing: 1,
-      direction: 'front', // 'front' (анфас) | 'side' (боком) | 'back' (спиной)
-      state: 'idle',
-      animFrame: 0
-    };
-
-        this.sprites = {
-      roomBg: 'assets/room_bg.png',
+    // Базовые спрайты самого Мухыча (общие для всех комнат)
+    this.mukhychSprites = {
       idle: {
         front: ['assets/idle_front.png'],
         side: ['assets/idle_side.png'],
@@ -45,13 +28,65 @@ class MukhychWorld {
       lying: ['assets/mukhych_lie_1.png']
     };
 
+    this.mukhych = {
+      x: 50,
+      y: 65,
+      targetX: 50,
+      targetY: 65,
+      facing: 1,
+      direction: 'front',
+      state: 'idle',
+      animFrame: 0
+    };
 
     this.loadedAssets = {};
     this.initControls();
     this.startLoop();
   }
 
+  // Регистрация комнаты из папки rooms/
+  registerRoom(roomConfig) {
+    this.rooms[roomConfig.id] = roomConfig;
+    if (!this.currentRoom) {
+      this.loadRoom(roomConfig.id);
+    }
+  }
+
+  // Переключение на нужную локацию
+  loadRoom(roomId) {
+    const room = this.rooms[roomId];
+    if (!room) {
+      console.error(`Комната ${roomId} не найдена!`);
+      return;
+    }
+
+    this.currentRoom = room;
+    this.cameraAngle = 0;
+    this.isLookingBack = false;
+
+    const bgEl = document.getElementById('roomWorldLayer');
+    const backEl = document.getElementById('behindBackLayer');
+
+    if (backEl) backEl.style.display = 'none';
+    if (bgEl) {
+      bgEl.style.display = 'block';
+      bgEl.style.transform = 'translateX(0%)';
+      if (this.checkAsset(room.assets.bg)) {
+        bgEl.style.backgroundImage = `url('${room.assets.bg}')`;
+        bgEl.classList.remove('placeholder-room');
+      }
+    }
+
+    // Если у комнаты есть своя инициализация (мебель, бардак от черт характера, наклейки)
+    if (typeof room.onEnter === 'function') {
+      room.onEnter(this, window.mukhychBrain?.state);
+    }
+
+    this.renderSprite();
+  }
+
   checkAsset(path) {
+    if (!path) return false;
     if (this.loadedAssets[path] !== undefined) return this.loadedAssets[path];
     const img = new Image();
     img.onload = () => { this.loadedAssets[path] = true; };
@@ -79,6 +114,8 @@ class MukhychWorld {
   }
 
   turnCamera(delta) {
+    if (!this.currentRoom) return;
+
     if (this.isLookingBack) {
       this.isLookingBack = false;
       this.cameraAngle = delta > 0 ? -70 : 70;
@@ -90,8 +127,10 @@ class MukhychWorld {
       if (this.cameraAngle > 100 || this.cameraAngle < -100) {
         this.isLookingBack = true;
         const backEl = document.getElementById('behindBackLayer');
-        if (this.checkAsset('assets/room_back.png')) {
-          backEl.style.backgroundImage = "url('assets/room_back.png')";
+        const backAsset = this.currentRoom.assets.back;
+
+        if (backAsset && this.checkAsset(backAsset)) {
+          backEl.style.backgroundImage = `url('${backAsset}')`;
           backEl.classList.remove('placeholder-room');
         }
         document.getElementById('roomWorldLayer').style.display = 'none';
@@ -105,6 +144,7 @@ class MukhychWorld {
       roomLayer.style.transform = `translateX(${-this.cameraAngle * 0.25}%)`;
     }
   }
+
   showSubtitle(text) {
     const sub = document.getElementById('gameSubtitle');
     if (sub) {
@@ -116,24 +156,35 @@ class MukhychWorld {
   }
 
   pickNewWalkTarget() {
+    if (!this.currentRoom) return;
     if (this.mukhych.state === 'hidden_behind' || this.mukhych.state === 'under_bed') return;
+
     if (Math.random() < 0.4) {
       this.mukhych.state = 'idle';
       return;
     }
+
+    const bounds = this.currentRoom.walkBounds || { minX: 18, maxX: 82, minY: 0, maxY: 100 };
     this.mukhych.state = 'walking';
-    this.mukhych.targetX = Math.floor(Math.random() * 64) + 18;
-    this.mukhych.targetY = Math.floor(Math.random() * 100);
+    this.mukhych.targetX = Math.floor(Math.random() * (bounds.maxX - bounds.minX)) + bounds.minX;
+    this.mukhych.targetY = Math.floor(Math.random() * (bounds.maxY - bounds.minY)) + bounds.minY;
   }
 
-     startLoop() {
+  startLoop() {
     let idleTick = 0;
     let stepDistanceAccum = 0;
     const stepLength = 4.5;
 
     setInterval(() => {
+      if (!this.currentRoom) return;
+
       if (Math.random() < 0.008) {
         this.pickNewWalkTarget();
+      }
+
+      // Даем самой комнате шанс запустить уникальное действие (перестановка мебели, наклейка фото и т.д.)
+      if (typeof this.currentRoom.onTick === 'function' && Math.random() < 0.003) {
+        this.currentRoom.onTick(this, window.mukhychBrain?.state);
       }
 
       const isAngry = window.mukhychBrain?.state?.mood === 'extremely_negative';
@@ -183,23 +234,21 @@ class MukhychWorld {
 
   renderSprite() {
     const spriteEl = document.getElementById('mukhychSprite');
-    const bgEl = document.getElementById('roomWorldLayer');
-    if (!spriteEl || !bgEl) return;
-
-    if (this.checkAsset(this.sprites.roomBg)) {
-      bgEl.style.backgroundImage = `url('${this.sprites.roomBg}')`;
-      bgEl.classList.remove('placeholder-room');
-    }
+    if (!spriteEl || !this.currentRoom) return;
 
     const depthFactor = Math.max(0, Math.min(1, this.mukhych.y / 100));
-    const p = this.perspective;
+    const p = this.currentRoom.perspective || {
+      floorTopPercent: 34,
+      floorBottomPercent: 0,
+      minScale: 0.45,
+      maxScale: 1.75
+    };
 
     const bottomPos = p.floorTopPercent - depthFactor * (p.floorTopPercent - p.floorBottomPercent);
     const scale = p.minScale + depthFactor * (p.maxScale - p.minScale);
     const perspectiveX = 50 + (this.mukhych.x - 50) * (0.55 + 0.45 * depthFactor);
 
-    // Зеркалим по горизонтали только если он стоит/идет боком
-        spriteEl.style.left = `${perspectiveX}%`;
+    spriteEl.style.left = `${perspectiveX}%`;
     spriteEl.style.bottom = `${bottomPos}%`;
     spriteEl.style.zIndex = Math.round(10 + depthFactor * 50);
     spriteEl.style.transformOrigin = 'bottom center';
@@ -214,21 +263,18 @@ class MukhychWorld {
     let frames = [];
     const dir = this.mukhych.direction;
     if (this.mukhych.state === 'walking') {
-      frames = this.sprites.walk[dir]?.length ? this.sprites.walk[dir] : this.sprites.walk.side;
+      frames = this.mukhychSprites.walk[dir]?.length ? this.mukhychSprites.walk[dir] : this.mukhychSprites.walk.side;
     } else if (this.mukhych.state === 'idle') {
-      frames = this.sprites.idle[dir]?.length ? this.sprites.idle[dir] : this.sprites.idle.front;
+      frames = this.mukhychSprites.idle[dir]?.length ? this.mukhychSprites.idle[dir] : this.mukhychSprites.idle.front;
     } else {
-      frames = this.sprites[this.mukhych.state] || this.sprites.idle.front;
+      frames = this.mukhychSprites[this.mukhych.state] || this.mukhychSprites.idle.front;
     }
 
     const currentPath = frames[this.mukhych.animFrame % frames.length];
-
-    // Отражаем спрайт, только если сейчас показывается боковой кадр (walk_1..4 или idle_side)
     const isSideSprite = currentPath.includes('walk_') || currentPath.includes('idle_side');
     const flipX = isSideSprite ? this.mukhych.facing : 1;
 
     spriteEl.style.transform = `translateX(-50%) scale(${scale * flipX}, ${scale})`;
-
 
     if (this.checkAsset(currentPath)) {
       spriteEl.innerHTML = `<img src="${currentPath}" alt="Мухыч">`;
@@ -248,5 +294,3 @@ class MukhychWorld {
 }
 
 window.mukhychWorld = new MukhychWorld();
-
-
