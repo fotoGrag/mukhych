@@ -304,8 +304,16 @@ class MukhychWorld {
         this.currentRoom.onTick(this, window.mukhychBrain?.state);
       }
 
-      const isAngry = window.mukhychBrain?.state?.mood === 'extremely_negative';
-      const currentSpeed = isAngry ? 0.55 : 0.14;
+           const mood = window.mukhychBrain?.state?.mood || 'neutral';
+      let currentSpeed = 0.14; // Обычный шаг
+      if (mood === 'extremely_negative') {
+        currentSpeed = 1.25;   // Бешенство: реально носится по комнате!
+      } else if (mood === 'apathy') {
+        currentSpeed = 0.045;  // Полнейшая апатия: еле плетётся
+      } else if (mood === 'euphoria' || mood === 'inspired') {
+        currentSpeed = 0.22;   // На подъёме: ходит бодрее обычного
+      }
+
 
       if (this.mukhych.state === 'walking') {
         const dx = this.mukhych.targetX - this.mukhych.x;
