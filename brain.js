@@ -17,6 +17,8 @@ class MukhychBrain {
     const relationships = ['in_love', 'enemy', 'obsession', 'friendly'];
     const initialRelationship = relationships[Math.floor(Math.random() * relationships.length)];
     const todayStr = this.getLocalDateStr();
+    const handRoll = Math.random();
+    const handedness = handRoll < 0.89 ? 'right' : (handRoll < 0.99 ? 'left' : 'ambidextrous');
 
     return {
       periodStart: periodStart || localStorage.getItem('mukhych_period_start') || todayStr,
@@ -24,6 +26,7 @@ class MukhychBrain {
       threshold: nextPeriodThreshold,
       timeSpeedMultiplier: 1.0,
       contrarianMode: false,
+      handedness: handedness,
       relationship: initialRelationship,
       relationshipFormed: true,
       mood: 'neutral',
@@ -79,7 +82,7 @@ class MukhychBrain {
       return fresh;
     }
 
-    // Защита для старых сохранений, где еще не было playerStats
+     // Защита для старых сохранений, где еще не было playerStats
     if (!parsed.playerStats) {
       const todayStr = this.getLocalDateStr();
       parsed.periodStartTimestamp = parsed.periodStartTimestamp || Date.now();
@@ -89,6 +92,12 @@ class MukhychBrain {
         lastActiveTimestamp: Date.now(),
         lastSeenHour: new Date().getHours()
       };
+    }
+
+    if (!parsed.handedness) {
+      const r = Math.random();
+      parsed.handedness = r < 0.89 ? 'right' : (r < 0.99 ? 'left' : 'ambidextrous');
+      this.saveState(parsed);
     }
 
     return parsed;
@@ -351,7 +360,7 @@ class MukhychBrain {
     return rarestCandidates[Math.floor(Math.random() * rarestCandidates.length)];
   }
 
-  recalculateGlobalMeta() {
+    recalculateGlobalMeta() {
     const allTraits = Object.values(this.state.traits);
     const lockedTraits = allTraits.filter(t => t.mode === 'dominant' || t.mode === 'rare_love');
     if (lockedTraits.length === 0) return;
@@ -362,7 +371,37 @@ class MukhychBrain {
       this.state.contrarianMode = true;
     }
   }
+
+  // === ВЕДУЩЕЕ КРЫЛО / СТОРОНА (ПРАВША / ЛЕВША / АМБИДЕКСТР) ===
+
+  pickApproachSide(currentX = 50) {
+    const h = this.state.handedness || 'right';
+    if (h === 'ambidextrous') {
+      if (currentX < 48) return 'left';
+      if (currentX > 52) return 'right';
+      return Math.random() < 0.5 ? 'left' : 'right';
+    }
+    if (h === 'right') return Math.random() < 0.9 ? 'right' : 'left';
+    return Math.random() < 0.9 ? 'left' : 'right';
+  }
+
+  pickTurnShoulder(currentX = 50) {
+    const h = this.state.handedness || 'right';
+    if (h === 'ambidextrous') {
+      return currentX < 50 ? 'right' : 'left';
+    }
+    if (h === 'right') return Math.random() < 0.8 ? 'right' : 'left';
+    return Math.random() < 0.8 ? 'left' : 'right';
+  }
+
+  pickActionWing() {
+    const h = this.state.handedness || 'right';
+    if (h === 'ambidextrous') return Math.random() < 0.5 ? 'right' : 'left';
+    if (h === 'right') return Math.random() < 0.9 ? 'right' : 'left';
+    return Math.random() < 0.9 ? 'left' : 'right';
+  }
 }
 
 window.mukhychBrain = new MukhychBrain();
+
 

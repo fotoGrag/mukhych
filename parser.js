@@ -28,6 +28,12 @@ const RELATION_LABELS = {
   'friendly': 'Дружбан (движ, спорт, музыка, может начать пить/курить)'
 };
 
+const HANDEDNESS_LABELS = {
+  'right': 'Правша',
+  'left': 'Левша',
+  'ambidextrous': 'Амбидекстр'
+};
+
 const periodInput = document.getElementById('periodStartInput');
 const savedPeriod = localStorage.getItem('mukhych_period_start');
 
@@ -50,6 +56,7 @@ function renderBrainPanel() {
     <div class="card brain-card">
       <strong>СОСТОЯНИЕ МОЗГА МУХЫЧА:</strong><br>
       • Отношение: <b>${RELATION_LABELS[b.relationship] || b.relationship}</b><br>
+      • Ведущее крыло: <b>${HANDEDNESS_LABELS[b.handedness] || b.handedness}</b><br>
       • Настроение: <b>${b.mood}</b> | Скорость времени: <b>x${b.timeSpeedMultiplier}</b><br>
       • Тяга к редкому (30%+): <b>${b.contrarianMode ? 'АКТИВНА' : 'нет'}</b><br>
       • Память прошлого периода: <b>${b.canReadPastPeriods ? 'ОТКРЫТА' : 'заблокирована'}</b>

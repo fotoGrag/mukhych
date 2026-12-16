@@ -38,17 +38,16 @@ const BedroomLocation = {
     maxY: 90
   },
 
-  furnitureVisuals: {
+   furnitureVisuals: {
     sofa: {
-      side: 'back',              // Диван стоит у ЗАДНЕЙ стены (виден, когда оборачиваешься назад!)
+      side: 'back',
       sprite: 'assets/sofa.png',
-      x: 50,                     // По центру задней стены
-      y: 5,                      // Вплотную к задней стене
-      width: '105vh',            // Большой диван почти во всю ширину стены
-      height: '58vh'
+      x: 28,
+      y: 32,                     
+      width: '132vh',
+      height: '66vh'
     }
   },
-
 
 
   // Базовое состояние спальни при старте периода
@@ -259,12 +258,12 @@ const BedroomLocation = {
         rot = 8;
       }
 
-      const sofaEl = document.createElement('div');
+            const sofaEl = document.createElement('div');
       sofaEl.id = 'bedroomSofaObj';
       sofaEl.style.cssText = `
         position: absolute;
         left: ${cfg.x + shiftX}%;
-        bottom: ${Math.max(0, bottomPos)}%;
+        bottom: ${bottomPos}%;
         width: ${cfg.width};
         height: ${cfg.height};
         transform: translateX(-50%) rotate(${rot}deg);

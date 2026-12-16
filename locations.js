@@ -217,15 +217,20 @@ class MukhychWorld {
       return;
     }
 
-      // Шанс 30%, что Мухыч решит перейти в другую половину комнаты (мимо игрока сбоку)
+    // Шанс 30%, что Мухыч решит перейти в другую половину комнаты (мимо игрока сбоку)
     if (Math.random() < 0.30) {
       this.mukhych.state = 'walking';
       this.mukhych.switchingZone = true;
-      // Обходит голову игрока строго слева (12..25) или справа (75..88)
-      this.mukhych.targetX = Math.random() < 0.5
+
+      const side = window.mukhychBrain
+        ? window.mukhychBrain.pickApproachSide(this.mukhych.x)
+        : (Math.random() < 0.5 ? 'left' : 'right');
+
+      // Обходит голову игрока слева (12..25) или справа (75..88) по ведущей стороне
+      this.mukhych.targetX = side === 'left'
         ? Math.floor(Math.random() * 13) + 12
         : Math.floor(Math.random() * 13) + 75;
-      this.mukhych.targetY = 125; // Идет вплотную за край кадра, занимая пол-экрана!
+      this.mukhych.targetY = 125;
       return;
     }
 
@@ -239,7 +244,8 @@ class MukhychWorld {
     this.mukhych.targetX = Math.floor(Math.random() * (bounds.maxX - bounds.minX)) + bounds.minX;
     this.mukhych.targetY = Math.floor(Math.random() * (bounds.maxY - bounds.minY)) + bounds.minY;
   }
-  // Плавный разворот через боковой спрайт (спина -> бок -> лицо и наоборот)
+
+  // Плавный разворот через ведущее плечо (шанс 0.8 у правши/левши)
   changeDirection(targetDir, preferredFacing = null) {
     if (!targetDir || this.mukhych.direction === targetDir || this.mukhych.isTurning) return;
 
@@ -254,14 +260,20 @@ class MukhychWorld {
     if (isFullTurn) {
       this.mukhych.isTurning = true;
       this.mukhych.direction = 'side';
-      // Если стоял ровно и не задано куда повернуться — выбираем случайный бок
+
       if (preferredFacing === null) {
-        this.mukhych.facing = Math.random() < 0.5 ? 1 : -1;
+        const shoulder = window.mukhychBrain
+          ? window.mukhychBrain.pickTurnShoulder(this.mukhych.x)
+          : (Math.random() < 0.5 ? 'right' : 'left');
+        const isBackToFront = currentDir === 'back';
+        this.mukhych.facing = (shoulder === 'right')
+          ? (isBackToFront ? -1 : 1)
+          : (isBackToFront ? 1 : -1);
       }
       this.renderSprite();
 
       const isAngry = window.mukhychBrain?.state?.mood === 'extremely_negative';
-      const turnDelay = isAngry ? 120 : 250; // Злой поворачивается резче, спокойный — плавнее
+      const turnDelay = isAngry ? 120 : 250;
 
       setTimeout(() => {
         this.mukhych.direction = targetDir;
@@ -273,6 +285,7 @@ class MukhychWorld {
       this.renderSprite();
     }
   }
+
 
    startLoop() {
     let idleTick = 0;
