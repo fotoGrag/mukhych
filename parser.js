@@ -34,15 +34,18 @@ const savedPeriod = localStorage.getItem('mukhych_period_start');
 if (savedPeriod) {
   periodInput.value = savedPeriod;
 } else {
-  const now = new Date();
-  const defaultMonth = now.getMonth() < 6 ? '01-01' : '07-01';
-  periodInput.value = `${now.getFullYear()}-${defaultMonth}`;
-  localStorage.setItem('mukhych_period_start', periodInput.value);
+  // Ставим ровно сегодняшний день по часам телефона!
+  const todayStr = window.mukhychBrain.getLocalDateStr();
+  periodInput.value = todayStr;
+  localStorage.setItem('mukhych_period_start', todayStr);
 }
 
 function renderBrainPanel() {
   const b = window.mukhychBrain.state;
+  const timeInfo = window.mukhychBrain.getInGameTimeInfo();
+  const pStats = window.mukhychBrain.getFormattedPlayerStats();
   const panel = document.getElementById('brainStatus');
+
   panel.innerHTML = `
     <div class="card brain-card">
       <strong>СОСТОЯНИЕ МОЗГА МУХЫЧА:</strong><br>
@@ -51,19 +54,31 @@ function renderBrainPanel() {
       • Тяга к редкому (30%+): <b>${b.contrarianMode ? 'АКТИВНА' : 'нет'}</b><br>
       • Память прошлого периода: <b>${b.canReadPastPeriods ? 'ОТКРЫТА' : 'заблокирована'}</b>
     </div>
+    <div class="card">
+      <strong>ВРЕМЯ МИРА И НАБЛЮДЕНИЕ ЗА ИГРОКОМ:</strong><br>
+      • Идёт <b>День ${pStats.dayNumber}</b> (старт: ${b.periodStart})<br>
+      • Внутриигровое время: <b>${timeInfo.timeStr}</b> (${timeInfo.dateStr})<br>
+      • В игре сегодня: <b>${pStats.todayPlaytime}</b> | В среднем в день: <b>${pStats.avgPlaytime}</b><br>
+      • Последний сон: <b>${pStats.lastSleepStr}</b><br>
+      • Средний режим сна: <b>отбой ~${pStats.avgSleepStr} / подъём ~${pStats.avgWakeStr}</b>
+    </div>
   `;
 }
 
 document.getElementById('savePeriodBtn').addEventListener('click', async () => {
-  localStorage.setItem('mukhych_period_start', periodInput.value);
-  localStorage.removeItem('mukhych_bedroom_state'); // <-- Сбрасываем мебель и стены спальни
+  // При нажатии "Новый период" принудительно ставим сегодняшнюю дату и синхронизируем часы с телефоном
+  const todayStr = window.mukhychBrain.getLocalDateStr();
+  periodInput.value = todayStr;
+  localStorage.setItem('mukhych_period_start', todayStr);
+  localStorage.removeItem('mukhych_bedroom_state');
   window.mukhychBrain.state = window.mukhychBrain.loadState();
   await window.mukhychMemory.clearAllMemory();
-  if (window.mukhychWorld) window.mukhychWorld.loadRoom('bedroom'); // <-- Перезагружаем комнату
+  if (window.mukhychWorld) window.mukhychWorld.loadRoom('bedroom');
   renderBrainPanel();
   await analyzeFromMemory([]);
-  alert('Новый период начат! Вся база заметок, фото и музыки прошлого периода стерта.');
+  alert(`Новый период начат (${todayStr})! Время синхронизировано с телефоном, база прошлого периода стерта.`);
 });
+
 
 document.getElementById('deathResetBtn').addEventListener('click', async () => {
   window.mukhychBrain.triggerPlayerDeath();
@@ -319,3 +334,125 @@ function renderResults(data) {
 
 renderBrainPanel();
 analyzeFromMemory([]);
+// === АВТОМАТИЧЕСКАЯ ФОНОВАЯ СИНХРОНИЗАЦИЯ С ПРИВАТНЫМ GITHUB ===
+
+const GitHubVaultSync = {
+  getConfig() {
+    return {
+      token: localStorage.getItem('mukhych_gh_token') || '',
+      owner: localStorage.getItem('mukhych_gh_owner') || '',
+      repo: localStorage.getItem('mukhych_gh_repo') || ''
+    };
+  },
+
+  setConfig(token, owner, repo) {
+    localStorage.setItem('mukhych_gh_token', token.trim());
+    localStorage.setItem('mukhych_gh_owner', owner.trim());
+    localStorage.setItem('mukhych_gh_repo', repo.trim());
+  },
+
+  decodeBase64UTF8(base64Str) {
+    const clean = base64Str.replace(/\s/g, '');
+    const binary = atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  },
+
+  async syncNow() {
+    const { token, owner, repo } = this.getConfig();
+    if (!token || !owner || !repo) return;
+
+ const apiBase = ['https://', 'api.', 'github', '.com/repos/', owner, '/', repo].join('');
+
+    try {
+      const headers = {
+        'Authorization': `Bearer ${token}`,
+        'Accept': 'application/vnd.github+json'
+      };
+
+      const treeRes = await fetch(`${apiBase}/git/trees/main?recursive=1`, { headers });
+      if (!treeRes.ok) return;
+      const treeData = await treeRes.json();
+      if (!treeData.tree) return;
+
+      const savedHashes = JSON.parse(localStorage.getItem('mukhych_gh_hashes') || '{}');
+      const neededImages = new Set();
+      let hasUpdates = false;
+
+      const mdBlobs = treeData.tree.filter(item => item.type === 'blob' && item.path.toLowerCase().endsWith('.md'));
+
+      for (const item of mdBlobs) {
+        const fileName = item.path.split('/').pop();
+        if (savedHashes[item.path] === item.sha) continue;
+
+        const blobRes = await fetch(item.url, { headers });
+        if (!blobRes.ok) continue;
+        const blobData = await blobRes.json();
+        const text = this.decodeBase64UTF8(blobData.content);
+
+        const imgs = [...text.matchAll(/!\[\[([^\]]+\.(?:jpg|jpeg|png|webp|gif|heic))\]\]/gi)]
+          .map(m => m[1].split('/').pop().toLowerCase());
+        imgs.forEach(img => neededImages.add(img));
+
+        await window.mukhychMemory.saveNote({
+          name: fileName,
+          lastModified: Date.now(),
+          date: new Date().toLocaleString('ru-RU'),
+          text: text
+        });
+
+        savedHashes[item.path] = item.sha;
+        hasUpdates = true;
+      }
+
+      if (neededImages.size > 0) {
+        const imgBlobs = treeData.tree.filter(item =>
+          item.type === 'blob' && neededImages.has(item.path.split('/').pop().toLowerCase())
+        );
+
+        for (const item of imgBlobs) {
+          const fileName = item.path.split('/').pop();
+          if (savedHashes[item.path] === item.sha) continue;
+
+          const rawRes = await fetch(`${apiBase}/contents/${encodeURIComponent(item.path)}`, {
+            headers: { ...headers, 'Accept': 'application/vnd.github.raw' }
+          });
+          if (!rawRes.ok) continue;
+          const fileBlob = await rawRes.blob();
+
+          await window.mukhychMemory.saveImageFile(fileName, fileBlob);
+          savedHashes[item.path] = item.sha;
+          hasUpdates = true;
+        }
+      }
+
+      if (hasUpdates) {
+        localStorage.setItem('mukhych_gh_hashes', JSON.stringify(savedHashes));
+        await analyzeFromMemory([]);
+      }
+    } catch (err) {
+      console.warn('Фоновая синхронизация Obsidian отложена:', err);
+    }
+  }
+};
+
+window.GitHubVaultSync = GitHubVaultSync;
+
+// Одноразовая привязка приватного репозитория на устройстве (сработает только 1 раз)
+if (!GitHubVaultSync.getConfig().token) {
+  const token = prompt('Вставь GitHub токен для синхронизации Obsidian (или нажми Отмена):');
+  if (token) {
+    const owner = prompt('Введи свой ник на GitHub:');
+    const repo = prompt('Введи название приватного репозитория (например, mukhych-vault):');
+    if (owner && repo) {
+      GitHubVaultSync.setConfig(token, owner, repo);
+    }
+  }
+}
+
+GitHubVaultSync.syncNow();
+setInterval(() => GitHubVaultSync.syncNow(), 3 * 60 * 1000);
+
+
+

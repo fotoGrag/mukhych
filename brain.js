@@ -2,14 +2,25 @@ class MukhychBrain {
   constructor() {
     this.storageKey = 'mukhych_brain_state_v2';
     this.state = this.loadState();
+    this.initTimeAndActivityTracker();
+  }
+
+  // Локальная дата телефона в формате YYYY-MM-DD (без сдвига в UTC)
+  getLocalDateStr(dateObj = new Date()) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
   }
 
   getDefaultState(periodStart = null, nextPeriodThreshold = 4, deathInheritance = null, pastHeardSongs = []) {
     const relationships = ['in_love', 'enemy', 'obsession', 'friendly'];
     const initialRelationship = relationships[Math.floor(Math.random() * relationships.length)];
+    const todayStr = this.getLocalDateStr();
 
     return {
-      periodStart: periodStart || localStorage.getItem('mukhych_period_start') || new Date().toISOString().slice(0, 10),
+      periodStart: periodStart || localStorage.getItem('mukhych_period_start') || todayStr,
+      periodStartTimestamp: Date.now(), // Точный момент старта периода для синхронизации времени
       threshold: nextPeriodThreshold,
       timeSpeedMultiplier: 1.0,
       contrarianMode: false,
@@ -24,11 +35,19 @@ class MukhychBrain {
       hauntedMemory: Boolean(deathInheritance),
       canReadPastPeriods: Boolean(deathInheritance),
       bookmarkedNotes: deathInheritance ? deathInheritance.bookmarkedNotes : [],
-      
+
       // Память на музыку:
-      heardSongsThisPeriod: [], // Какие треки уже играли в этом периоде
-      bannedPastSongs: deathInheritance ? [] : pastHeardSongs, // Треки из прошлых периодов (недоступны, если не было смерти)
-      
+      heardSongsThisPeriod: [],
+      bannedPastSongs: deathInheritance ? [] : pastHeardSongs,
+
+      // Статистика времени и режима игрока:
+      playerStats: {
+        dailyPlaySeconds: { [todayStr]: 0 }, // Сколько секунд проведено в игре по датам
+        sleepLogs: [],                       // Записи: { date, sleepTime, wakeTime, sleepMins, wakeMins }
+        lastActiveTimestamp: Date.now(),     // Последний миг активности в игре
+        lastSeenHour: new Date().getHours()
+      },
+
       traits: {}
     };
   }
@@ -50,7 +69,6 @@ class MukhychBrain {
         ? Math.min(parsed.threshold + 3, 10)
         : Math.max(4, parsed.threshold - 1);
 
-      // Переносим прослушанные в прошлом периоде песни в черный список нового периода
       const allPastSongs = Array.from(new Set([
         ...(parsed.bannedPastSongs || []),
         ...(parsed.heardSongsThisPeriod || [])
@@ -61,6 +79,18 @@ class MukhychBrain {
       return fresh;
     }
 
+    // Защита для старых сохранений, где еще не было playerStats
+    if (!parsed.playerStats) {
+      const todayStr = this.getLocalDateStr();
+      parsed.periodStartTimestamp = parsed.periodStartTimestamp || Date.now();
+      parsed.playerStats = {
+        dailyPlaySeconds: { [todayStr]: 0 },
+        sleepLogs: [],
+        lastActiveTimestamp: Date.now(),
+        lastSeenHour: new Date().getHours()
+      };
+    }
+
     return parsed;
   }
 
@@ -68,7 +98,6 @@ class MukhychBrain {
     localStorage.setItem(this.storageKey, JSON.stringify(stateToSave));
   }
 
-  // Записать трек в список прослушанных в текущем периоде
   registerHeardSong(songName) {
     if (!songName) return;
     if (!this.state.heardSongsThisPeriod) this.state.heardSongsThisPeriod = [];
@@ -87,14 +116,157 @@ class MukhychBrain {
   }
 
   triggerPlayerDeath() {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = this.getLocalDateStr();
     localStorage.setItem('mukhych_period_start', today);
     const inheritance = { bookmarkedNotes: [...this.state.bookmarkedNotes] };
-    // При смерти игрока запрет на старую музыку тоже снимается!
     this.state = this.getDefaultState(today, this.state.threshold, inheritance, []);
     this.saveState();
     return this.state;
   }
+  // === СИСТЕМА ВРЕМЕНИ И РЕЖИМА ДНЯ ИГРОКА ===
+
+  initTimeAndActivityTracker() {
+    this.checkSleepAndReturn();
+
+    // Каждую секунду считаем время в игре (только если вкладка реально открыта на экране)
+    setInterval(() => {
+      if (document.hidden) return;
+      const now = Date.now();
+      const todayStr = this.getLocalDateStr(new Date(now));
+      const stats = this.state.playerStats;
+
+      stats.dailyPlaySeconds[todayStr] = (stats.dailyPlaySeconds[todayStr] || 0) + 1;
+      stats.lastActiveTimestamp = now;
+      stats.lastSeenHour = new Date(now).getHours();
+
+      // Сохраняем в память каждые 10 секунд, чтобы не грузить телефон
+      if (stats.dailyPlaySeconds[todayStr] % 10 === 0) {
+        this.saveState();
+      }
+    }, 1000);
+
+    // Фиксируем момент закрытия/сворачивания вкладки и возвращения в игру
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.state.playerStats.lastActiveTimestamp = Date.now();
+        this.state.playerStats.lastSeenHour = new Date().getHours();
+        this.saveState();
+      } else {
+        this.checkSleepAndReturn();
+      }
+    });
+  }
+
+  // Проверка: уходил ли игрок спать и когда вернулся
+  checkSleepAndReturn() {
+    const stats = this.state.playerStats;
+    const now = Date.now();
+    const lastActive = stats.lastActiveTimestamp || now;
+    const absenceHours = (now - lastActive) / (1000 * 60 * 60);
+
+    const lastDate = new Date(lastActive);
+    const sleepHour = lastDate.getHours();
+    const isNightOrLateEvening = (sleepHour >= 20 || sleepHour <= 5);
+
+    // Если игрок вышел вечером/ночью и отсутствовал больше 3 часов — записываем сон и пробуждение
+    if (isNightOrLateEvening && absenceHours >= 3 && absenceHours <= 18) {
+      const wakeDate = new Date(now);
+      const sleepMins = lastDate.getHours() * 60 + lastDate.getMinutes();
+      const wakeMins = wakeDate.getHours() * 60 + wakeDate.getMinutes();
+
+      const formatTime = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      const dateKey = this.getLocalDateStr(wakeDate);
+
+      // Записываем только 1 ночной сон за конкретную дату, чтобы дневные перерывы не путались
+      if (!stats.sleepLogs.some(log => log.date === dateKey)) {
+        stats.sleepLogs.push({
+          date: dateKey,
+          sleepTime: formatTime(lastDate),
+          wakeTime: formatTime(wakeDate),
+          sleepMins,
+          wakeMins
+        });
+      }
+    }
+
+    stats.lastActiveTimestamp = now;
+    stats.lastSeenHour = new Date(now).getHours();
+    this.saveState();
+  }
+
+  // Получить текущий день периода (считает даже дни, когда игрок не заходил)
+  getPeriodDayCount() {
+    const startParts = (this.state.periodStart || this.getLocalDateStr()).split('-').map(Number);
+    const startMidnight = new Date(startParts[0], startParts[1] - 1, startParts[2]).getTime();
+    const now = new Date();
+    const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const diffDays = Math.floor((todayMidnight - startMidnight) / (1000 * 60 * 60 * 24));
+    return Math.max(1, diffDays + 1);
+  }
+
+  // Синхронизированное внутриигровое время (отталкивается от часов телефона при старте периода)
+  getInGameTimeInfo() {
+    const mult = this.state.timeSpeedMultiplier || 1.0;
+    const startTs = this.state.periodStartTimestamp || Date.now();
+    const elapsedRealMs = Date.now() - startTs;
+    const inGameDate = new Date(startTs + elapsedRealMs * mult);
+
+    const timeStr = `${String(inGameDate.getHours()).padStart(2, '0')}:${String(inGameDate.getMinutes()).padStart(2, '0')}`;
+    const dateStr = this.getLocalDateStr(inGameDate);
+    return { timeStr, dateStr, inGameDate };
+  }
+
+  // Сводка статистики времени в игре и сна для тех. панели и мозга Мухыча
+  getFormattedPlayerStats() {
+    const stats = this.state.playerStats;
+    const todayStr = this.getLocalDateStr();
+    const todaySec = stats.dailyPlaySeconds[todayStr] || 0;
+
+    const allDays = Object.values(stats.dailyPlaySeconds);
+    const totalSec = allDays.reduce((a, b) => a + b, 0);
+    const avgSec = allDays.length > 0 ? Math.round(totalSec / allDays.length) : 0;
+
+    const fmtDuration = (sec) => {
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      return h > 0 ? `${h}ч ${m}м` : `${m}м ${sec % 60}с`;
+    };
+
+    const fmtMinsToClock = (mins) => {
+      const normalized = ((Math.round(mins) % 1440) + 1440) % 1440;
+      const h = Math.floor(normalized / 60);
+      const m = normalized % 60;
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    };
+
+    let avgSleepStr = 'нет данных';
+    let avgWakeStr = 'нет данных';
+    let lastSleepStr = 'нет данных';
+
+    if (stats.sleepLogs.length > 0) {
+      const last = stats.sleepLogs[stats.sleepLogs.length - 1];
+      lastSleepStr = `ушла в ${last.sleepTime}, вернулась в ${last.wakeTime}`;
+
+      // Корректное среднее через полночь (например 23:00 -> -60 мин, 01:00 -> +60 мин)
+      const adjustedSleepMins = stats.sleepLogs.map(l => l.sleepMins >= 720 ? l.sleepMins - 1440 : l.sleepMins);
+      const avgSleep = adjustedSleepMins.reduce((a, b) => a + b, 0) / adjustedSleepMins.length;
+      const avgWake = stats.sleepLogs.reduce((a, b) => a + b.wakeMins, 0) / stats.sleepLogs.length;
+
+      avgSleepStr = fmtMinsToClock(avgSleep);
+      avgWakeStr = fmtMinsToClock(avgWake);
+    }
+
+    return {
+      dayNumber: this.getPeriodDayCount(),
+      todayPlaytime: fmtDuration(todaySec),
+      avgPlaytime: fmtDuration(avgSec),
+      lastSleepStr,
+      avgSleepStr,
+      avgWakeStr
+    };
+  }
+
+  // === ЛОГИКА ВЫБОРА И ЧЕРТ ===
 
   decide(category, options, externalWeights = null) {
     if (!options || options.length === 0) return null;
@@ -193,3 +365,4 @@ class MukhychBrain {
 }
 
 window.mukhychBrain = new MukhychBrain();
+

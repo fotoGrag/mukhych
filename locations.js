@@ -4,7 +4,6 @@ class MukhychWorld {
     this.currentRoom = null;
     this.cameraAngle = 0;
     this.isLookingBack = false;
-
     this.mukhychSprites = {
       idle: {
         front: ['assets/idle_front.png'],
@@ -21,8 +20,16 @@ class MukhychWorld {
           'assets/idle_side.png'
         ],
         front: [],
-        back: []
+        back: [
+          'assets/walk_back_1.png',
+          'assets/walk_back_2.png',
+          'assets/idle_back.png',
+          'assets/walk_back_3.png',
+          'assets/walk_back_4.png',
+          'assets/idle_back.png'
+        ]
       },
+
       sitting: ['assets/mukhych_sit_1.png'],
       lying: ['assets/mukhych_lie_1.png']
     };
@@ -105,9 +112,10 @@ class MukhychWorld {
     return false;
   }
 
-  initControls() {
+    initControls() {
     let touchStartX = 0;
 
+    // Управление свайпами на телефоне
     document.addEventListener('touchstart', (e) => {
       if (e.target.closest('#techPanel') || e.target.closest('button')) return;
       touchStartX = e.touches[0].clientX;
@@ -120,7 +128,21 @@ class MukhychWorld {
         this.turnCamera(dx > 0 ? -35 : 35);
       }
     }, { passive: true });
+
+    // Управление с клавиатуры на компьютере (Стрелки Влево/Вправо или клавиши A/D)
+    document.addEventListener('keydown', (e) => {
+      const techPanel = document.getElementById('techPanel');
+      if (techPanel && techPanel.classList.contains('open')) return; // Не крутим камеру, пока открыта тех. вкладка
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A' || e.key === 'ф' || e.key === 'Ф') {
+        this.turnCamera(-35);
+      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D' || e.key === 'в' || e.key === 'В') {
+        this.turnCamera(35);
+      }
+    });
   }
+
 
    turnCamera(delta) {
     if (!this.currentRoom) return;
@@ -217,8 +239,42 @@ class MukhychWorld {
     this.mukhych.targetX = Math.floor(Math.random() * (bounds.maxX - bounds.minX)) + bounds.minX;
     this.mukhych.targetY = Math.floor(Math.random() * (bounds.maxY - bounds.minY)) + bounds.minY;
   }
+  // Плавный разворот через боковой спрайт (спина -> бок -> лицо и наоборот)
+  changeDirection(targetDir, preferredFacing = null) {
+    if (!targetDir || this.mukhych.direction === targetDir || this.mukhych.isTurning) return;
 
-  startLoop() {
+    const currentDir = this.mukhych.direction;
+    const isFullTurn = (currentDir === 'back' && targetDir === 'front') ||
+                       (currentDir === 'front' && targetDir === 'back');
+
+    if (preferredFacing !== null) {
+      this.mukhych.facing = preferredFacing;
+    }
+
+    if (isFullTurn) {
+      this.mukhych.isTurning = true;
+      this.mukhych.direction = 'side';
+      // Если стоял ровно и не задано куда повернуться — выбираем случайный бок
+      if (preferredFacing === null) {
+        this.mukhych.facing = Math.random() < 0.5 ? 1 : -1;
+      }
+      this.renderSprite();
+
+      const isAngry = window.mukhychBrain?.state?.mood === 'extremely_negative';
+      const turnDelay = isAngry ? 120 : 250; // Злой поворачивается резче, спокойный — плавнее
+
+      setTimeout(() => {
+        this.mukhych.direction = targetDir;
+        this.mukhych.isTurning = false;
+        this.renderSprite();
+      }, turnDelay);
+    } else {
+      this.mukhych.direction = targetDir;
+      this.renderSprite();
+    }
+  }
+
+   startLoop() {
     let idleTick = 0;
     let stepDistanceAccum = 0;
     const stepLength = 4.5;
@@ -243,8 +299,7 @@ class MukhychWorld {
         const dy = this.mukhych.targetY - this.mukhych.y;
         const dist = Math.hypot(dx, dy);
 
-               if (dist < 1.2) {
-          // Если шел на переход в другую половину комнаты — перекидываем его за спину/вперед с самого края кадра!
+        if (dist < 1.2) {
           if (this.mukhych.switchingZone) {
             this.mukhych.switchingZone = false;
             this.mukhych.zone = this.mukhych.zone === 'front' ? 'back' : 'front';
@@ -259,15 +314,19 @@ class MukhychWorld {
             stepDistanceAccum = 0;
           }
           this.renderSprite();
-
         } else {
-          if (Math.abs(dx) > 0.2) {
-            this.mukhych.facing = dx > 0 ? -1 : 1;
-          }
+          const nextFacing = Math.abs(dx) > 0.2 ? (dx > 0 ? -1 : 1) : this.mukhych.facing;
+          let nextDir = this.mukhych.direction;
+
           if (Math.abs(dx) >= Math.abs(dy) * 0.8) {
-            this.mukhych.direction = 'side';
+            nextDir = 'side';
           } else {
-            this.mukhych.direction = dy > 0 ? 'front' : 'back';
+            nextDir = dy > 0 ? 'front' : 'back';
+          }
+
+          if (!this.mukhych.isTurning) {
+            this.mukhych.facing = nextFacing;
+            this.changeDirection(nextDir, nextFacing);
           }
 
           const stepX = (dx / dist) * currentSpeed;
@@ -285,6 +344,11 @@ class MukhychWorld {
         }
       } else {
         idleTick++;
+        if (!this.mukhych.isTurning && Math.random() < 0.004) {
+          const dirs = ['front', 'side', 'back'];
+          const randomDir = dirs[Math.floor(Math.random() * dirs.length)];
+          this.changeDirection(randomDir);
+        }
         if (idleTick % 25 === 0) {
           this.mukhych.animFrame++;
           this.renderSprite();
@@ -337,7 +401,7 @@ class MukhychWorld {
     }
 
     const currentPath = frames[this.mukhych.animFrame % frames.length];
-    const isSideSprite = currentPath.includes('walk_') || currentPath.includes('idle_side');
+    const isSideSprite = (currentPath.includes('walk_') && !currentPath.includes('walk_back_')) || currentPath.includes('idle_side');
     const flipX = isSideSprite ? this.mukhych.facing : 1;
 
     spriteEl.style.transform = `translateX(-50%) scale(${scale * flipX}, ${scale})`;
@@ -360,4 +424,5 @@ class MukhychWorld {
 }
 
 window.mukhychWorld = new MukhychWorld();
+
 
