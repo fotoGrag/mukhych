@@ -7,12 +7,12 @@ const BedroomLocation = {
     back: 'assets/room_back.png'
   },
 
-     // Перспектива ПЕРЕДНЕГО фона
+  // Перспектива ПЕРЕДНЕГО фона
   perspective: {
     floorTopPercent: 33,
-    floorBottomPercent: -45, // Ноги уходят за низ экрана...
+    floorBottomPercent: -45,
     minScale: 0.88,
-    maxScale: 3.1            // ...а за счет огромного масштаба макушка обрежется сверху!
+    maxScale: 3.1
   },
 
   // Перспектива ЗАДНЕГО фона
@@ -20,7 +20,7 @@ const BedroomLocation = {
     floorTopPercent: 18,
     floorBottomPercent: -45,
     minScale: 1.45,
-    maxScale: 3.1            // Такой же огромный размер при проходе мимо камеры
+    maxScale: 3.1
   },
 
   walkBounds: {
@@ -30,7 +30,6 @@ const BedroomLocation = {
     maxY: 100
   },
 
-  // Более строгие границы для узкого пространства у задней стены
   backWalkBounds: {
     minX: 25,
     maxX: 75,
@@ -38,28 +37,76 @@ const BedroomLocation = {
     maxY: 90
   },
 
-   furnitureVisuals: {
+  furnitureVisuals: {
     sofa: {
       side: 'back',
       sprite: 'assets/sofa.png',
       x: 28,
-      y: 32,                     
+      y: 32,
       width: '132vh',
       height: '66vh'
     }
   },
 
+  // Настройки поверхности дивана (и задел на будущее сидение/лежание, когда появятся спрайты)
+  sofaSeatHeightPercent: 14, // Высота подушек сиденья над полом в % экрана
+  canSitOnSofa: false,       // Пока false, чтобы не появлялись прямоугольники без спрайтов
 
-  // Базовое состояние спальни при старте периода
+  // Динамическая позиция дивана с учётом того, сдвинут он или нет
+  getSofaDynamicConfig() {
+    const cfg = this.furnitureVisuals.sofa;
+    let shiftX = 0;
+    let shiftY = 0;
+    let rot = 0;
+    if (this.state.furnitureLayout === 'shifted') {
+      shiftX = 6;
+      shiftY = 4;
+      rot = -3;
+    } else if (this.state.furnitureLayout === 'barricade') {
+      shiftX = 28;
+      shiftY = 12;
+      rot = 8;
+    }
+    return {
+      centerX: cfg.x + shiftX,
+      centerY: cfg.y + shiftY,
+      rot
+    };
+  },
+
+  // Прямоугольник дивана на полу (куда нельзя наступать при обычной ходьбе)
+  getSofaBounds() {
+    const pos = this.getSofaDynamicConfig();
+    return {
+      centerX: pos.centerX,
+      minX: pos.centerX - 30,
+      maxX: pos.centerX + 30,
+      minY: pos.centerY - 12,
+      maxY: pos.centerY + 14
+    };
+  },
+
+  // Проверка: попадает ли точка (x, y) на полу внутрь дивана
+  isPointInsideSofa(x, y) {
+    const sofaItem = this.state.items.find(i => i.id === 'sofa');
+    if (!sofaItem || sofaItem.status !== 'in_room') return false;
+    const b = this.getSofaBounds();
+    return x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;
+  },
+
+  // Случайная точка ровно на сиденье дивана (работает при любом сдвиге дивана!)
+  getSofaSeatTarget() {
+    const pos = this.getSofaDynamicConfig();
+    return {
+      x: pos.centerX + (Math.random() * 44 - 22),
+      y: pos.centerY + (Math.random() * 4 - 2)
+    };
+  },
+
   state: JSON.parse(localStorage.getItem('mukhych_bedroom_state')) || {
-    furnitureLayout: 'normal', // 'normal' | 'shifted' | 'barricade'
+    furnitureLayout: 'normal',
     wallStickers: [],
     messLevel: 0,
-
-    // Базовые предметы в спальне:
-    // group: 'furniture' | 'hobby'
-    // value: примерная ценность (1-100), чтобы отличать продажу ради мелочи от реального кризиса
-    // status: 'in_room' | 'in_closet' | 'sold'
     items: [
       { id: 'mattress', name: 'Матрас', group: 'furniture', value: 85, status: 'in_room' },
       { id: 'sofa', name: 'Диван', group: 'furniture', value: 100, status: 'in_room' },
@@ -73,7 +120,6 @@ const BedroomLocation = {
     localStorage.setItem('mukhych_bedroom_state', JSON.stringify(this.state));
   },
 
-  // Вспомогательный метод: подставить конкретную модель камеры из brain.js позже
   setCameraModel(modelName) {
     const cam = this.state.items.find(i => i.id === 'camera');
     if (cam && modelName) {
@@ -82,7 +128,6 @@ const BedroomLocation = {
     }
   },
 
-  // Добавить новый предмет (например, когда в другом скрипте появится скейт)
   addItem(itemObj) {
     if (!this.state.items.some(i => i.id === itemObj.id)) {
       this.state.items.push({ status: 'in_room', ...itemObj });
@@ -96,7 +141,6 @@ const BedroomLocation = {
   },
 
   onEnter(world, brainState) {
-    // Если в мозге уже выбрана любимая камера — сразу обновляем её название в комнате
     const favCam = brainState?.traits?.favorite_camera?.lockedValue;
     if (favCam) this.setCameraModel(favCam);
 
@@ -121,8 +165,7 @@ const BedroomLocation = {
 
     this.saveRoomState();
   },
-
-    async onTick(world, brainState) {
+  async onTick(world, brainState) {
     if (!brainState) return;
     const traits = brainState.personalityTraits || [];
     const budget = brainState.budget ?? 100;
@@ -131,12 +174,11 @@ const BedroomLocation = {
     // 1. ВЗАИМОДЕЙСТВИЕ С ДИВАНОМ: Подходит и пинает его (если психует или злой)
     const sofaItem = this.state.items.find(i => i.id === 'sofa');
     if (sofaItem && sofaItem.status === 'in_room' && brainState.mood === 'extremely_negative' && Math.random() < 0.25) {
-      // Отправляем Мухыча прямо к дивану
+      world.mukhych.onSofa = false;
       world.mukhych.state = 'walking';
       world.mukhych.targetX = this.furnitureVisuals.sofa.x + 15;
-      world.mukhych.targetY = this.furnitureVisuals.sofa.y;
+      world.mukhych.targetY = this.furnitureVisuals.sofa.y + 16;
 
-      // Через пару секунд, когда дойдет — пинает и сдвигает диван
       setTimeout(() => {
         if (sofaItem.status !== 'in_room') return;
         this.state.furnitureLayout = this.state.furnitureLayout === 'normal' ? 'shifted' : 'normal';
@@ -145,7 +187,7 @@ const BedroomLocation = {
       }, 2200);
     }
 
-        // 2. Экономика и судьба предметов (не чаще раза в 10 минут и с низким шансом)
+    // 2. Экономика и судьба предметов
     const now = Date.now();
     const lastTrade = this.state.lastItemActionTime || 0;
     const tenMinutes = 10 * 60 * 1000;
@@ -187,20 +229,18 @@ const BedroomLocation = {
       }
     }
 
-
-     // 3. Баррикада спальни ОТ ИГРОКА (пока отключено; сработает только когда игрок в другой комнате)
+    // 3. Баррикада спальни ОТ ИГРОКА (пока отключено)
     const ENABLE_PLAYER_BARRICADE = false;
     const playerInBedroom = !world.playerRoom || world.playerRoom === 'bedroom';
 
     if (ENABLE_PLAYER_BARRICADE && !playerInBedroom && this.state.furnitureLayout !== 'barricade') {
-      const canBarricade = false; // TODO: подставить нужные черты/состояния (не зависит от вражды)
+      const canBarricade = false;
       if (canBarricade && Math.random() < 0.02) {
         this.state.furnitureLayout = 'barricade';
         this.saveRoomState();
         this.renderRoomObjects();
       }
     }
-
 
     // 4. Наклеивание фото из Obsidian на стену
     if (Math.random() < 0.25 && window.mukhychMemory) {
@@ -235,46 +275,33 @@ const BedroomLocation = {
     }
     propsContainer.innerHTML = '';
 
-      // 1. Рендерим ДИВАН (только если он в комнате И игрок повернут к нужной стороне стены)
     const isBack = Boolean(window.mukhychWorld?.isLookingBack);
     const sofaItem = this.state.items.find(i => i.id === 'sofa');
     const sofaSideMatch = (this.furnitureVisuals.sofa.side === 'back') === isBack;
 
     if (sofaItem && sofaItem.status === 'in_room' && sofaSideMatch) {
       const cfg = this.furnitureVisuals.sofa;
-      const depth = cfg.y / 100;
+      const dyn = this.getSofaDynamicConfig();
+      const depth = dyn.centerY / 100;
       const p = isBack ? this.backPerspective : this.perspective;
       const bottomPos = p.floorTopPercent - depth * (p.floorTopPercent - p.floorBottomPercent);
 
-
-      // Сдвиг и наклон дивана после пинка или при баррикаде
-      let shiftX = 0;
-      let rot = 0;
-      if (this.state.furnitureLayout === 'shifted') {
-        shiftX = 6; // Сдвинулся в сторону от пинка
-        rot = -3;
-      } else if (this.state.furnitureLayout === 'barricade') {
-        shiftX = 28; // Перегородил проход
-        rot = 8;
-      }
-
-            const sofaEl = document.createElement('div');
+      const sofaEl = document.createElement('div');
       sofaEl.id = 'bedroomSofaObj';
       sofaEl.style.cssText = `
         position: absolute;
-        left: ${cfg.x + shiftX}%;
+        left: ${dyn.centerX}%;
         bottom: ${bottomPos}%;
         width: ${cfg.width};
         height: ${cfg.height};
-        transform: translateX(-50%) rotate(${rot}deg);
-        transition: left 0.35s cubic-bezier(0.2, 1.4, 0.4, 1), transform 0.35s ease;
+        transform: translateX(-50%) rotate(${dyn.rot}deg);
+        transition: left 0.35s cubic-bezier(0.2, 1.4, 0.4, 1), bottom 0.35s ease, transform 0.35s ease;
         z-index: ${Math.round(10 + depth * 50)};
         display: flex;
         align-items: flex-end;
         justify-content: center;
       `;
 
-      // Если картинка assets/sofa.png уже есть — покажем её, иначе аккуратную тетрадную заглушку
       if (window.mukhychWorld && window.mukhychWorld.checkAsset(cfg.sprite)) {
         sofaEl.innerHTML = `<img src="${cfg.sprite}" style="width:100%; height:100%; object-fit:contain;" alt="Диван">`;
       } else {
@@ -287,7 +314,6 @@ const BedroomLocation = {
       propsContainer.appendChild(sofaEl);
     }
 
-    // 2. Рендерим наклеенные фото из Obsidian
     if (this.state.wallStickers.length > 0 && window.mukhychMemory) {
       const savedImages = await window.mukhychMemory.getAllImages();
       const imgMap = Object.fromEntries(savedImages.map(i => [i.fileName, i.url]));
@@ -326,5 +352,3 @@ const BedroomLocation = {
 if (window.mukhychWorld) {
   window.mukhychWorld.registerRoom(BedroomLocation);
 }
-
-
