@@ -248,7 +248,7 @@ class MukhychCharacter {
     }
 
     const closeCounts = {};
-    const famousSet = new Set(this.state.famousNames);
+    const famousSet = new Set();
 
     for (const note of savedNotes) {
       const noteLower = note.text.toLowerCase();
