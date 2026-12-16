@@ -352,18 +352,21 @@ const GitHubVaultSync = {
   },
 
   decodeBase64UTF8(base64Str) {
-    const clean = base64Str.replace(/\s/g, '');
+    const clean = (base64Str || '').replace(/[^A-Za-z0-9+/=]/g, '');
     const binary = atob(clean);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     return new TextDecoder('utf-8').decode(bytes);
   },
 
-  async syncNow() {
+  async syncNow(showDebug = false) {
     const { token, owner, repo } = this.getConfig();
-    if (!token || !owner || !repo) return;
+    if (!token || !owner || !repo) {
+      if (showDebug) alert('Токен, ник или репозиторий не заданы.');
+      return;
+    }
 
- const apiBase = ['https://', 'api.', 'github', '.com/repos/', owner, '/', repo].join('');
+    const apiBase = ['https://', 'api.', 'github', '.com/repos/', owner, '/', repo].join('');
 
     try {
       const headers = {
@@ -371,7 +374,7 @@ const GitHubVaultSync = {
         'Accept': 'application/vnd.github+json'
       };
 
-            const treeRes = await fetch(`${apiBase}/git/trees/main?recursive=1`, { headers });
+      const treeRes = await fetch(`${apiBase}/git/trees/main?recursive=1`, { headers });
       if (!treeRes.ok) {
         const errData = await treeRes.json().catch(() => ({}));
         alert(`Ошибка GitHub (${treeRes.status}): ${errData.message || 'проверь токен/ник/репо'}`);
@@ -382,15 +385,23 @@ const GitHubVaultSync = {
         }
         return;
       }
-      const treeData = await treeRes.json();
 
+      const treeData = await treeRes.json();
       if (!treeData.tree) return;
+
+      await window.mukhychMemory.init();
 
       const savedHashes = JSON.parse(localStorage.getItem('mukhych_gh_hashes') || '{}');
       const neededImages = new Set();
       let hasUpdates = false;
+      let loadedCount = 0;
 
       const mdBlobs = treeData.tree.filter(item => item.type === 'blob' && item.path.toLowerCase().endsWith('.md'));
+
+      if (showDebug && mdBlobs.length === 0) {
+        alert(`Связь с ${owner}/${repo} есть, но файлов с расширением .md в ветке main не найдено (всего файлов: ${treeData.tree.length}).`);
+        return;
+      }
 
       for (const item of mdBlobs) {
         const fileName = item.path.split('/').pop();
@@ -414,6 +425,7 @@ const GitHubVaultSync = {
 
         savedHashes[item.path] = item.sha;
         hasUpdates = true;
+        loadedCount++;
       }
 
       if (neededImages.size > 0) {
@@ -440,16 +452,44 @@ const GitHubVaultSync = {
       if (hasUpdates) {
         localStorage.setItem('mukhych_gh_hashes', JSON.stringify(savedHashes));
         await analyzeFromMemory([]);
+        if (showDebug) alert(`Успешно загружено заметок: ${loadedCount}`);
+      } else if (showDebug) {
+        alert(`Новых изменений нет (все ${mdBlobs.length} .md заметок уже в памяти).`);
       }
     } catch (err) {
-      console.warn('Фоновая синхронизация Obsidian отложена:', err);
+      alert(`Ошибка при обработке заметок: ${err.message}`);
     }
   }
 };
 
 window.GitHubVaultSync = GitHubVaultSync;
 
-// Одноразовая привязка приватного репозитория на устройстве (сработает только 1 раз)
+// Добавляем кнопку ручной синхронизации и сброса привязки прямо в тех. панель
+const brainStatusEl = document.getElementById('brainStatus');
+if (brainStatusEl && !document.getElementById('manualGhSyncBtn')) {
+  const syncControls = document.createElement('div');
+  syncControls.className = 'controls';
+  syncControls.innerHTML = `
+    <strong>Синхронизация с приватным GitHub:</strong><br>
+    <button id="manualGhSyncBtn" type="button">Проверить и скачать заметки сейчас</button>
+    <button id="resetGhConfigBtn" type="button" class="danger-btn">Сбросить токен/ник</button>
+  `;
+  brainStatusEl.parentNode.insertBefore(syncControls, brainStatusEl);
+
+  document.getElementById('manualGhSyncBtn').addEventListener('click', () => {
+    GitHubVaultSync.syncNow(true);
+  });
+
+  document.getElementById('resetGhConfigBtn').addEventListener('click', () => {
+    localStorage.removeItem('mukhych_gh_token');
+    localStorage.removeItem('mukhych_gh_owner');
+    localStorage.removeItem('mukhych_gh_repo');
+    localStorage.removeItem('mukhych_gh_hashes');
+    alert('Привязка сброшена! Обнови страницу, чтобы ввести токен и репозиторий заново.');
+  });
+}
+
+// Одноразовая привязка приватного репозитория на устройстве
 if (!GitHubVaultSync.getConfig().token) {
   const token = prompt('Вставь GitHub токен для синхронизации Obsidian (или нажми Отмена):');
   if (token) {
@@ -461,8 +501,8 @@ if (!GitHubVaultSync.getConfig().token) {
   }
 }
 
-GitHubVaultSync.syncNow();
-setInterval(() => GitHubVaultSync.syncNow(), 3 * 60 * 1000);
+GitHubVaultSync.syncNow(false);
+setInterval(() => GitHubVaultSync.syncNow(false), 3 * 60 * 1000);
 
 
 
