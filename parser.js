@@ -52,7 +52,7 @@ function renderBrainPanel() {
   const pStats = window.mukhychBrain.getFormattedPlayerStats();
   const panel = document.getElementById('brainStatus');
 
-  panel.innerHTML = `
+   panel.innerHTML = `
     <div class="card brain-card">
       <strong>СОСТОЯНИЕ МОЗГА МУХЫЧА:</strong><br>
       • Отношение: <b>${RELATION_LABELS[b.relationship] || b.relationship}</b><br>
@@ -61,7 +61,17 @@ function renderBrainPanel() {
       • Тяга к редкому (30%+): <b>${b.contrarianMode ? 'АКТИВНА' : 'нет'}</b><br>
       • Память прошлого периода: <b>${b.canReadPastPeriods ? 'ОТКРЫТА' : 'заблокирована'}</b>
     </div>
+    ${window.mukhychCharacter ? `
+    <div class="card brain-card">
+      <strong>ХАРАКТЕР, НАСТРОЕНИЕ И СЛОВА-ТРИГГЕРЫ:</strong><br>
+      • Шкала настроения: <b>${window.mukhychCharacter.state.moodScore}/10</b> — <b>${window.mukhychCharacter.getMoodLabel()}</b><br>
+      • Искры: <b>${window.mukhychCharacter.state.sparks}</b> ${window.mukhychCharacter.isFlirtGroupUnlocked() ? '(Флиртушки ОТКРЫТЫ)' : '(Флиртушки закрыты до 3 искр)'}<br>
+      • Флиртушки (до 2): <b>${window.mukhychCharacter.state.wordGroups.flirt.join(', ') || 'пусто'}</b><br>
+      • Гадость какая (до 4): <b>${window.mukhychCharacter.state.wordGroups.disgust.join(', ') || 'пусто'}</b><br>
+      • Обожает (до 2): <b>${window.mukhychCharacter.state.wordGroups.adore.join(', ') || 'пусто'}</b>
+    </div>` : ''}
     <div class="card">
+
       <strong>ВРЕМЯ МИРА И НАБЛЮДЕНИЕ ЗА ИГРОКОМ:</strong><br>
       • Идёт <b>День ${pStats.dayNumber}</b> (старт: ${b.periodStart})<br>
       • Внутриигровое время: <b>${timeInfo.timeStr}</b> (${timeInfo.dateStr})<br>
@@ -78,7 +88,8 @@ document.getElementById('savePeriodBtn').addEventListener('click', async () => {
   periodInput.value = todayStr;
   localStorage.setItem('mukhych_period_start', todayStr);
   localStorage.removeItem('mukhych_bedroom_state');
-  window.mukhychBrain.state = window.mukhychBrain.loadState();
+   window.mukhychBrain.state = window.mukhychBrain.loadState();
+  if (window.mukhychCharacter) window.mukhychCharacter.resetForNewPeriod();
   await window.mukhychMemory.clearAllMemory();
   if (window.mukhychWorld) window.mukhychWorld.loadRoom('bedroom');
   renderBrainPanel();
@@ -295,7 +306,10 @@ async function analyzeFromMemory(blockedNotes = []) {
     BedroomLocation.setCameraModel(chosenCam); // <-- Передаем выбранную камеру в спальню
   }
 
-  const chosenWord = window.mukhychBrain.decide('trigger_word', wordList, Object.fromEntries(validTriggerWords));
+    const chosenWord = window.mukhychBrain.decide('trigger_word', wordList, Object.fromEntries(validTriggerWords));
+  if (window.mukhychCharacter && wordList.length > 0) {
+    window.mukhychCharacter.assignTriggerWords(wordList);
+  }
   const chosenSongName = window.mukhychBrain.decide('favorite_song', songNames);
 
   if (chosenSongName) {
