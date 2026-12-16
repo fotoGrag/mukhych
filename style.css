@@ -76,9 +76,7 @@ html, body {
 }
 
 .placeholder-room {
-  background-image: radial-gradient(#2c2824 1px, transparent 1px);
-  background-size: 24px 24px;
-  border-bottom: 4px solid #3d3832;
+  background: #181614;
 }
 
 .room-label {
@@ -109,10 +107,9 @@ html, body {
 }
 
 .placeholder-sprite {
-  border: 2px dashed #a89984;
-  background: rgba(38, 35, 32, 0.85);
-  color: #e4dfd7;
-  padding: 8px;
+  border: none;
+  background: transparent;
+  color: transparent;
 }
 
 /* Кнопки поворота головы влево/вправо */

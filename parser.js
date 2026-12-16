@@ -64,6 +64,8 @@ function renderBrainPanel() {
     ${window.mukhychCharacter ? `
     <div class="card brain-card">
       <strong>ХАРАКТЕР, НАСТРОЕНИЕ И СЛОВА-ТРИГГЕРЫ:</strong><br>
+      • Близкие имена: <b>${Object.keys(window.mukhychCharacter.state.closeNames || {}).join(', ') || 'нет'}</b> (намертво: <b>${(window.mukhychCharacter.state.obsessedNames || []).join(', ') || 'нет'}</b>)<br>
+      • Известные (не ревнует): <b>${(window.mukhychCharacter.state.famousNames || []).join(', ') || 'нет'}</b>
       • Шкала настроения: <b>${window.mukhychCharacter.state.moodScore}/10</b> — <b>${window.mukhychCharacter.getMoodLabel()}</b><br>
       • Искры: <b>${window.mukhychCharacter.state.sparks}</b> ${window.mukhychCharacter.isFlirtGroupUnlocked() ? '(Флиртушки ОТКРЫТЫ)' : '(Флиртушки закрыты до 3 искр)'}<br>
       • Флиртушки (до 2): <b>${window.mukhychCharacter.state.wordGroups.flirt.join(', ') || 'пусто'}</b><br>
@@ -237,17 +239,28 @@ async function analyzeFromMemory(blockedNotes = []) {
       if (!STOP_WORDS.has(norm)) rawWordList.push(norm);
     });
 
+        const neyazaCount = otherTags.filter(t => t.toLowerCase() === 'неяза').length;
+
+    const cleanQuotes = note.text
+      .replace(/!\[\[[^\]]+\]\]/g, '')
+      .replace(/#[а-яА-ЯёЁa-zA-Z0-9_-]+/g, '')
+      .split(/[.!?\n]+/)
+      .map(s => s.trim())
+      .filter(s => s.length >= 12 && s.length <= 140);
+
     const summary = {
       name: note.name,
       date: note.date,
       cameras: [...new Set(noteCameras)],
       ratings: noteRatings,
       otherTags,
-      attachedImages
+      attachedImages,
+      neyazaCount,
+      quotes: cleanQuotes
     };
 
     parsedNotes.push(summary);
-    if (otherTags.includes('неяза') || noteRatings.includes('ОХУЕТЬ')) {
+    if (neyazaCount > 0 || noteRatings.includes('ОХУЕТЬ')) {
       window.mukhychBrain.bookmarkNote(summary);
     }
   }
@@ -306,10 +319,14 @@ async function analyzeFromMemory(blockedNotes = []) {
     BedroomLocation.setCameraModel(chosenCam); // <-- Передаем выбранную камеру в спальню
   }
 
-    const chosenWord = window.mukhychBrain.decide('trigger_word', wordList, Object.fromEntries(validTriggerWords));
-  if (window.mukhychCharacter && wordList.length > 0) {
-    window.mukhychCharacter.assignTriggerWords(wordList);
+      const chosenWord = window.mukhychBrain.decide('trigger_word', wordList, Object.fromEntries(validTriggerWords));
+  if (window.mukhychCharacter) {
+    if (wordList.length > 0) {
+      window.mukhychCharacter.assignTriggerWords(wordList);
+    }
+    window.mukhychCharacter.analyzeNamesFromNotes(savedNotes);
   }
+
   const chosenSongName = window.mukhychBrain.decide('favorite_song', songNames);
 
   if (chosenSongName) {

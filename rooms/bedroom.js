@@ -48,9 +48,9 @@ const BedroomLocation = {
     }
   },
 
-  // Настройки поверхности дивана (и задел на будущее сидение/лежание, когда появятся спрайты)
-  sofaSeatHeightPercent: 14, // Высота подушек сиденья над полом в % экрана
-  canSitOnSofa: false,       // Пока false, чтобы не появлялись прямоугольники без спрайтов
+  // Настройки поверхности дивана
+  sofaSeatHeightPercent: 19.5, // Высота подушек сиденья (было 14 — подняли ровно на поверхность, где сидят)
+  canSitOnSofa: false,
 
   // Динамическая позиция дивана с учётом того, сдвинут он или нет
   getSofaDynamicConfig() {
@@ -94,14 +94,15 @@ const BedroomLocation = {
     return x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;
   },
 
-  // Случайная точка ровно на сиденье дивана (работает при любом сдвиге дивана!)
+  // Единая ровная ось посередине сиденья дивана (y фиксирован по центру подушек, двигается только влево-вправо)
   getSofaSeatTarget() {
     const pos = this.getSofaDynamicConfig();
     return {
-      x: pos.centerX + (Math.random() * 44 - 22),
-      y: pos.centerY + (Math.random() * 4 - 2)
+      x: pos.centerX + (Math.random() * 40 - 20), // Строго от левой подушки до правой
+      y: pos.centerY                              // Ровная горизонтальная ось посередине сиденья!
     };
   },
+
 
   state: JSON.parse(localStorage.getItem('mukhych_bedroom_state')) || {
     furnitureLayout: 'normal',
