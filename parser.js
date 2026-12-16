@@ -371,9 +371,19 @@ const GitHubVaultSync = {
         'Accept': 'application/vnd.github+json'
       };
 
-      const treeRes = await fetch(`${apiBase}/git/trees/main?recursive=1`, { headers });
-      if (!treeRes.ok) return;
+            const treeRes = await fetch(`${apiBase}/git/trees/main?recursive=1`, { headers });
+      if (!treeRes.ok) {
+        const errData = await treeRes.json().catch(() => ({}));
+        alert(`Ошибка GitHub (${treeRes.status}): ${errData.message || 'проверь токен/ник/репо'}`);
+        if (treeRes.status === 401 || treeRes.status === 404) {
+          localStorage.removeItem('mukhych_gh_token');
+          localStorage.removeItem('mukhych_gh_owner');
+          localStorage.removeItem('mukhych_gh_repo');
+        }
+        return;
+      }
       const treeData = await treeRes.json();
+
       if (!treeData.tree) return;
 
       const savedHashes = JSON.parse(localStorage.getItem('mukhych_gh_hashes') || '{}');
@@ -444,7 +454,7 @@ if (!GitHubVaultSync.getConfig().token) {
   const token = prompt('Вставь GitHub токен для синхронизации Obsidian (или нажми Отмена):');
   if (token) {
     const owner = prompt('Введи свой ник на GitHub:');
-    const repo = prompt('Введи название приватного репозитория (например, mukhych-vault):');
+    const repo = prompt('Введи название приватного репозитория:');
     if (owner && repo) {
       GitHubVaultSync.setConfig(token, owner, repo);
     }
