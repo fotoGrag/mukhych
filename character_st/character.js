@@ -234,46 +234,31 @@ class MukhychCharacter {
     }, 30 * 1000);
   }
 
-  // === УМНЫЙ ПОИСК БЛИЗКИХ ЛЮДЕЙ VS ИЗВЕСТНЫХ ЛИЧНОСТЕЙ В ЗАМЕТКАХ ===
+   // === ТОЧНЫЙ ПОИСК БЛИЗКИХ ЛЮДЕЙ VS ИЗВЕСТНЫХ ЛИЧНОСТЕЙ В ЗАМЕТКАХ ===
   analyzeNamesFromNotes(savedNotes) {
     if (!Array.isArray(savedNotes)) return;
     if (!this.state.closeNames) this.state.closeNames = {};
     if (!this.state.obsessedNames) this.state.obsessedNames = [];
     if (!this.state.famousNames) this.state.famousNames = [];
 
-    const knownCloseStems = [
-      'лер', 'лерус', 'лерк', 'ник', 'вероник', 'алён', 'ален', 'алёнк', 'аленк',
-      'саш', 'сашк', 'маш', 'машк', 'даш', 'дашк', 'наст', 'настюш', 'кат', 'катюш',
-      'лиз', 'лизок', 'полин', 'поль', 'сон', 'сонь', 'ксюш', 'ксен', 'юл', 'юль',
-      'ол', 'оль', 'тан', 'тань', 'ан', 'ань', 'анют', 'жен', 'жень', 'ван', 'вань',
-      'дим', 'димк', 'лёш', 'леш', 'макс', 'артём', 'артем', 'никит', 'кирилл', 'денис',
-      'игор', 'кост', 'рома', 'ромк', 'влада', 'влад', 'миш', 'гриш', 'тимур', 'глеб'
-    ];
-
-    const famousStems = [
-      'тарантин', 'линч', 'тёрнер', 'тернер', 'уильямс', 'янк', 'дягилев',
-      'летов', 'сашбаш', 'башлачёв', 'башлачев', 'цой', 'кобейн', 'мориям', 'майер',
-      'нолан', 'финчер', 'кубрик', 'хичкок', 'триер', 'джармуш', 'балабанов',
-      'земфир', 'мумий', 'киш', 'горшок', 'хованск', 'дудь', 'достоевск', 'чехов', 'есенин'
-    ];
-
-    const ignoreWords = new Set([
-      'я', 'мы', 'ты', 'он', 'она', 'они', 'оно', 'сегодня', 'вчера', 'завтра',
-      'утром', 'вечером', 'ночью', 'днём', 'потом', 'после', 'когда', 'если',
-      'просто', 'очень', 'кстати', 'короче', 'вообще', 'мухыч', 'обсидиан', 'пленка', 'плёнка',
-      'камера', 'фотка', 'фотки', 'фото', 'заметка', 'песня', 'фильм', 'кино', 'альбом', 'книга'
-    ]);
+    const db = window.MUKHYCH_NAMES_DB || { closeNameGroups: {}, famousStems: [] };
+    const wordToCloseName = {};
+    for (const [canonical, forms] of Object.entries(db.closeNameGroups)) {
+      forms.forEach(f => { wordToCloseName[f] = canonical; });
+    }
 
     const closeCounts = {};
-    const closeDisplay = {};
     const famousSet = new Set(this.state.famousNames);
 
     for (const note of savedNotes) {
+      const noteLower = note.text.toLowerCase();
+      // Если в любой части заметки упоминается фамилия Летов — слово «Егор» в этой заметке относится к Егору Летову!
+      const hasLetovInNote = /летов[а-яё]*/i.test(noteLower);
+
       const rawTags = (note.text.match(/#[а-яА-ЯёЁa-zA-Z0-9_-]+/g) || []).map(t => t.toLowerCase());
       const hasPhotos = /!\[\[[^\]]+\.(?:jpg|jpeg|png|webp|gif|heic)\]\]/i.test(note.text);
       const hasNeyaza = rawTags.some(t => t.startsWith('#неяза'));
 
-      // Любой тег оценки (включая #неоценивается), если не стоит #неяза, означает твои собственные снимки
       const hasAnyRatingOrUnrated = rawTags.some(t => {
         if (t.startsWith('#неяза')) return false;
         const isCam = typeof BASE_CAMERAS !== 'undefined' && BASE_CAMERAS.some(c => t.startsWith('#' + c.toLowerCase()));
@@ -294,33 +279,25 @@ class MukhychCharacter {
           if (clean.length < 3) continue;
 
           const lower = clean.toLowerCase();
-          if (ignoreWords.has(lower)) continue;
 
-          const matchedFamous = famousStems.find(fs => lower.startsWith(fs));
+          // 1. Проверяем известных личностей
+          const matchedFamous = db.famousStems.find(fs => lower.startsWith(fs));
           if (matchedFamous) {
             famousSet.add(clean.charAt(0).toUpperCase() + clean.slice(1));
             continue;
           }
 
-          const prevLower = (words[i - 1] || '').replace(/[^а-яА-ЯёЁa-zA-Z-]/g, '').toLowerCase();
-          const nextLower = (words[i + 1] || '').replace(/[^а-яА-ЯёЁa-zA-Z-]/g, '').toLowerCase();
-          if (famousStems.some(fs => prevLower.startsWith(fs) || nextLower.startsWith(fs))) {
-            famousSet.add(clean.charAt(0).toUpperCase() + clean.slice(1));
+          // Если в заметке упоминался Летов и встретилось слово «Егор» — отправляем в известных, а не в близких
+          if (hasLetovInNote && lower.startsWith('егор')) {
+            famousSet.add('Егор Летов');
             continue;
           }
 
-          const matchedCloseStem = knownCloseStems.find(cs => lower.startsWith(cs) && lower.length <= cs.length + 3);
-          const isCapitalizedMidSentence = i > 0 && /^[А-ЯЁ][а-яё]+$/.test(clean);
-
-          if (matchedCloseStem || (isCapitalizedMidSentence && isNotSelfShotContext)) {
-            const key = matchedCloseStem || (lower.length <= 4 ? lower : lower.slice(0, lower.length - 1));
+          // 2. Ищем строго по словарю живых имён
+          const canonicalClose = wordToCloseName[lower];
+          if (canonicalClose) {
             const weight = isNotSelfShotContext ? 2 : 1;
-
-            closeCounts[key] = (closeCounts[key] || 0) + weight;
-            const prettyName = clean.charAt(0).toUpperCase() + clean.slice(1);
-            if (!closeDisplay[key] || prettyName.length < closeDisplay[key].length) {
-              closeDisplay[key] = prettyName;
-            }
+            closeCounts[canonicalClose] = (closeCounts[canonicalClose] || 0) + weight;
           }
         }
       }
@@ -328,11 +305,10 @@ class MukhychCharacter {
 
     this.state.famousNames = Array.from(famousSet);
     this.state.closeNames = {};
+    this.state.obsessedNames = [];
 
-    for (const [key, score] of Object.entries(closeCounts)) {
-      const display = closeDisplay[key];
+    for (const [display, score] of Object.entries(closeCounts)) {
       this.state.closeNames[display] = score;
-
       if (score >= 3 && !this.state.obsessedNames.includes(display)) {
         this.state.obsessedNames.push(display);
       }
@@ -343,3 +319,4 @@ class MukhychCharacter {
 }
 
 window.mukhychCharacter = new MukhychCharacter();
+
