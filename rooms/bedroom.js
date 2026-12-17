@@ -3,8 +3,8 @@ const BedroomLocation = {
   name: 'Спальня',
 
   assets: {
-    bg: 'assets/room_bg.png',
-    back: 'assets/room_back.png'
+    bg: 'assets/bedroom/BG/room_bg.png',
+    back: 'assets/bedroom/BG/room_back.png'
   },
 
   // Перспектива ПЕРЕДНЕГО фона
@@ -40,7 +40,7 @@ const BedroomLocation = {
   furnitureVisuals: {
     sofa: {
       side: 'back',
-      sprite: 'assets/sofa.png',
+      sprite: 'assets/bedroom/base%20Furniture/sofa.png',
       x: 28,
       y: 32,
       width: '132vh',
@@ -49,8 +49,8 @@ const BedroomLocation = {
   },
 
   // Настройки поверхности дивана
-  sofaSeatHeightPercent: 19.5, // Высота подушек сиденья (было 14 — подняли ровно на поверхность, где сидят)
-  canSitOnSofa: false,
+  sofaSeatHeightPercent: 20.5, // Высота горизонтальной поверхности подушек от низа дивана
+  canSitOnSofa: true,
 
   // Динамическая позиция дивана с учётом того, сдвинут он или нет
   getSofaDynamicConfig() {
@@ -74,13 +74,21 @@ const BedroomLocation = {
     };
   },
 
+  // Перевод визуальной X-координаты экрана в координату мира с учётом перспективы
+  screenXToWorldX(screenX, worldY) {
+    const depthFactor = Math.max(0, Math.min(1.3, worldY / 100));
+    const perspectiveScale = 0.55 + 0.45 * depthFactor;
+    return 50 + (screenX - 50) / perspectiveScale;
+  },
+
   // Прямоугольник дивана на полу (куда нельзя наступать при обычной ходьбе)
   getSofaBounds() {
     const pos = this.getSofaDynamicConfig();
+    const worldCenterX = this.screenXToWorldX(pos.centerX, pos.centerY);
     return {
-      centerX: pos.centerX,
-      minX: pos.centerX - 30,
-      maxX: pos.centerX + 30,
+      centerX: worldCenterX,
+      minX: worldCenterX - 32,
+      maxX: worldCenterX + 32,
       minY: pos.centerY - 12,
       maxY: pos.centerY + 14
     };
@@ -94,13 +102,72 @@ const BedroomLocation = {
     return x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;
   },
 
-  // Единая ровная ось посередине сиденья дивана (y фиксирован по центру подушек, двигается только влево-вправо)
+    // Две горизонтальные оси на поверхности дивана: передняя (у края) и глубокая (ближе к спинке)
   getSofaSeatTarget() {
     const pos = this.getSofaDynamicConfig();
+    const seatVisualCenterX = pos.centerX - 2;
+    const targetScreenX = seatVisualCenterX + (Math.random() * 34 - 17);
+
+    // Выбираем либо переднюю дорожку (y = pos.centerY), либо глубокую к спинке (y = pos.centerY - 6)
+    const isDeepLane = Math.random() < 0.5;
+    const targetY = isDeepLane ? (pos.centerY - 6) : pos.centerY;
+
     return {
-      x: pos.centerX + (Math.random() * 40 - 20), // Строго от левой подушки до правой
-      y: pos.centerY                              // Ровная горизонтальная ось посередине сиденья!
+      x: this.screenXToWorldX(targetScreenX, targetY),
+      y: targetY
     };
+  },
+
+
+  // Универсальные методы для движка locations.js:
+  isPointBlocked(x, y, zone) {
+    if (zone === 'back') {
+      return this.isPointInsideSofa(x, y);
+    }
+    return false;
+  },
+
+  getSurfaceLift(world) {
+    if (world.isLookingBack && world.mukhych.onSurface && this.sofaSeatHeightPercent) {
+      let lift = this.sofaSeatHeightPercent;
+      if (this.state?.furnitureLayout === 'shifted') {
+        lift += 1.2;
+      }
+      return lift;
+    }
+    return 0;
+  },
+
+  pickCustomWalkTarget(world) {
+    if (world.mukhych.zone !== 'back') return null;
+    const sofaItem = this.state.items.find(i => i.id === 'sofa');
+    if (!sofaItem || sofaItem.status !== 'in_room') {
+      world.mukhych.onSurface = false;
+      return null;
+    }
+
+    // Если уже на диване — либо слезает на пол, либо гуляет по двум осям подушек
+    if (world.mukhych.onSurface) {
+      if (Math.random() < 0.45) {
+        const sb = this.getSofaBounds();
+        world.mukhych.onSurface = false;
+        world.mukhych.sofaCooldownUntil = Date.now() + 3 * 60 * 1000;
+        return {
+          x: Math.max(20, Math.min(80, sb.centerX + (Math.random() * 24 - 12))),
+          y: Math.min(88, sb.maxY + 8)
+        };
+      }
+      return this.getSofaSeatTarget();
+    }
+
+    // Если на полу сзади — с небольшим шансом запрыгивает на диван
+    const canClimbSofa = Date.now() > (world.mukhych.sofaCooldownUntil || 0);
+    if (this.canSitOnSofa && canClimbSofa && Math.random() < 0.15) {
+      world.mukhych.onSurface = true;
+      return this.getSofaSeatTarget();
+    }
+
+    return null;
   },
 
 
@@ -172,24 +239,93 @@ const BedroomLocation = {
     const budget = brainState.budget ?? 100;
     const collectorsActive = Boolean(brainState.collectorsAtDoor);
 
-    // 1. ВЗАИМОДЕЙСТВИЕ С ДИВАНОМ: Подходит и пинает его (если психует или злой)
+       // 1. ВЗАИМОДЕЙСТВИЕ С ДИВАНОМ: Приступ пинков (до 2 мин в ярости или до 4 мин вяло/в задумчивости)
     const sofaItem = this.state.items.find(i => i.id === 'sofa');
-    if (sofaItem && sofaItem.status === 'in_room' && brainState.mood === 'extremely_negative' && Math.random() < 0.25) {
-      world.mukhych.onSofa = false;
-      world.mukhych.state = 'walking';
-      world.mukhych.targetX = this.furnitureVisuals.sofa.x + 15;
-      world.mukhych.targetY = this.furnitureVisuals.sofa.y + 16;
+    const now = Date.now();
 
-      setTimeout(() => {
-        if (sofaItem.status !== 'in_room') return;
-        this.state.furnitureLayout = this.state.furnitureLayout === 'normal' ? 'shifted' : 'normal';
-        this.saveRoomState();
-        this.renderRoomObjects();
-      }, 2200);
+    // Состояние активного приступа долбёжки по дивану
+    if (!this.sofaKickSession) {
+      this.sofaKickSession = { active: false, endTime: 0, cooldownUntil: 0, mode: 'angry' };
+    }
+
+    // Проверяем, не пора ли завершить текущий приступ
+    if (this.sofaKickSession.active && now >= this.sofaKickSession.endTime) {
+      this.sofaKickSession.active = false;
+      this.sofaKickSession.cooldownUntil = now + 25 * 60 * 1000; // Долгая пауза 25 минут после приступа
+    }
+
+    // Заготовка триггеров: злой ИЛИ глубоко задумался (потом свяжем с мыслями/словами)
+    const isAngry = brainState.mood === 'extremely_negative';
+    const isDeepThinking = Boolean(brainState.isDeepThinking); // Заготовка на будущее
+
+    if (
+      sofaItem &&
+      sofaItem.status === 'in_room' &&
+      world.mukhych.zone === 'back' &&
+      !world.mukhych.onSurface &&
+      (isAngry || isDeepThinking || this.sofaKickSession.active)
+    ) {
+      const sb = this.getSofaBounds();
+      const distToSofaX = Math.max(0, sb.minX - world.mukhych.x, world.mukhych.x - sb.maxX);
+      const distToSofaY = Math.max(0, sb.minY - world.mukhych.y, world.mukhych.y - sb.maxY);
+
+      // Если приступ ещё не начат — запускаем его с низким базовым шансом (3%) после кулдауна
+      if (!this.sofaKickSession.active && now > this.sofaKickSession.cooldownUntil && Math.random() < 0.03) {
+        const mode = isAngry ? 'angry' : 'sluggish';
+        // В ярости — до 2 минут быстро; вяло/в мыслях — до 4 минут медленно
+        const durationMs = mode === 'angry'
+          ? (45 + Math.random() * 75) * 1000   // от 45 сек до 2 минут
+          : (90 + Math.random() * 150) * 1000; // от 1.5 до 4 минут
+
+        this.sofaKickSession = {
+          active: true,
+          endTime: now + durationMs,
+          cooldownUntil: 0,
+          mode
+        };
+      }
+
+      // Если приступ активен — подходим вплотную и пинаем в нужном темпе
+      if (this.sofaKickSession.active) {
+        if (distToSofaX <= 15 && distToSofaY <= 15) {
+          const kickInterval = this.sofaKickSession.mode === 'angry' ? 2500 : 7500;
+          if (now > (this.lastSingleKickTime || 0)) {
+            this.lastSingleKickTime = now + kickInterval;
+            world.mukhych.state = 'idle';
+            world.changeDirection('side', world.mukhych.x < sb.centerX ? -1 : 1);
+
+            const stubText = this.sofaKickSession.mode === 'angry'
+              ? '[ЗАГЛУШКА: Мухыч яростно долбит диван]'
+              : '[ЗАГЛУШКА: Мухыч задумчиво и вяло пинает диван]';
+            world.showSubtitle(stubText);
+
+            setTimeout(() => {
+              if (sofaItem.status !== 'in_room') return;
+              // В ярости сдвигает диван чаще, вяло — редко
+              const shiftChance = this.sofaKickSession.mode === 'angry' ? 0.5 : 0.15;
+              if (Math.random() < shiftChance) {
+                this.state.furnitureLayout = this.state.furnitureLayout === 'normal' ? 'shifted' : 'normal';
+                this.saveRoomState();
+                this.renderRoomObjects();
+
+                const newBounds = this.getSofaBounds();
+                if (this.isPointInsideSofa(world.mukhych.x, world.mukhych.y)) {
+                  world.mukhych.y = newBounds.maxY + 6;
+                  world.renderSprite();
+                }
+              }
+            }, 400);
+          }
+        } else {
+          // Идёт вплотную к краю дивана
+          world.mukhych.state = 'walking';
+          world.mukhych.targetX = Math.max(20, Math.min(80, sb.centerX + (Math.random() * 20 - 10)));
+          world.mukhych.targetY = Math.min(88, sb.maxY + 5);
+        }
+      }
     }
 
     // 2. Экономика и судьба предметов
-    const now = Date.now();
     const lastTrade = this.state.lastItemActionTime || 0;
     const tenMinutes = 10 * 60 * 1000;
 

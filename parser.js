@@ -15,6 +15,18 @@ const STOP_WORDS = new Set([
   'меня', 'мне', 'мой', 'моя', 'мои', 'тебя', 'тебе', 'очень', 'просто', 'вообще', 'типо'
 ]);
 
+const TECH_STOP_WORDS = new Set([
+  // Расширения и имена медиафайлов
+  'img', 'image', 'images', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'mov', 'mp4', 'mp3', 'm4a', 'wav',
+  'file', 'files', 'attachment', 'attachments', 'preview', 'thumb', 'thumbnail', 'photo', 'pic', 'dsc', 'pxl',
+  // Разметка Obsidian, HTML, CSS и JS
+  'http', 'https', 'www', 'com', 'org', 'net', 'html', 'css', 'div', 'span', 'class', 'style', 'src', 'href', 'alt',
+  'const', 'let', 'var', 'function', 'return', 'async', 'await', 'true', 'false', 'null', 'undefined',
+  'includes', 'indexof', 'match', 'replace', 'split', 'filter', 'map', 'push', 'length', 'text', 'data',
+  'page', 'pages', 'cam', 'camera', 'tag', 'tags', 'note', 'notes', 'link', 'url', 'path', 'md'
+]);
+
+
 const KEYBOARD_NEIGHBORS = {
   'й': 'цф', 'ц': 'йуфы', 'у': 'цкыв', 'к': 'уева', 'е': 'кнвп', 'н': 'егпр', 'г': 'ншро', 'ш': 'гщло', 'щ': 'шздл', 'з': 'щхдж', 'х': 'зъжэ',
   'ф': 'йцыч', 'ы': 'цфвчс', 'в': 'уыасч', 'а': 'квпсм', 'п': 'еарми', 'р': 'нпоит', 'о': 'грлт', 'л': 'шодь', 'д': 'щлжбь', 'ж': 'здэюб', 'э': 'хжю',
@@ -225,8 +237,13 @@ async function analyzeFromMemory(blockedNotes = []) {
       }
     });
 
-    const cleanText = note.text
-      .replace(/#[а-яА-ЯёЁa-zA-Z0-9_-]+/g, ' ')
+      const cleanText = note.text
+      .replace(/```[\s\(\S\)]*?```/g, ' ')        // Вырезаем блоки кода, если они есть в заметках
+      .replace(/`[^`]+`/g, ' ')               // Вырезаем строчный код
+      .replace(/!\[\[[^\]]+\]\]/g, ' ')       // Вырезаем вложения ![[фото.jpeg]] до подсчёта слов!
+      .replace(/\[\[[^\]]+\]\]/g, ' ')        // Вырезаем внутренние ссылки Obsidian [[...]]
+      .replace(/https?:\/\/[^\s]+/gi, ' ')    // Вырезаем любые веб-ссылки
+      .replace(/#[а-яА-ЯёЁa-zA-Z0-9_-]+/g, ' ') // Вырезаем хештеги целиком
       .replace(/[^а-яА-ЯёЁa-zA-Z\s]/g, ' ');
 
     const words = cleanText.split(/\s+/).filter(w => {
@@ -236,8 +253,13 @@ async function analyzeFromMemory(blockedNotes = []) {
 
     words.forEach(w => {
       const norm = normalizeWord(w);
-      if (!STOP_WORDS.has(norm)) rawWordList.push(norm);
+      // Игнорируем стоп-слова, технические термины и короткие латинские слова (меньше 4 букв)
+      const isShortLatin = /^[a-z]+$/.test(norm) && norm.length < 4;
+      if (!STOP_WORDS.has(norm) && !TECH_STOP_WORDS.has(norm) && !isShortLatin) {
+        rawWordList.push(norm);
+      }
     });
+
 
         const neyazaCount = otherTags.filter(t => t.toLowerCase() === 'неяза').length;
 
@@ -518,17 +540,20 @@ if (brainStatusEl && !document.getElementById('manualGhSyncBtn')) {
     GitHubVaultSync.syncNow(true);
   });
 
-  document.getElementById('resetGhConfigBtn').addEventListener('click', () => {
+    document.getElementById('resetGhConfigBtn').addEventListener('click', () => {
     localStorage.removeItem('mukhych_gh_token');
     localStorage.removeItem('mukhych_gh_owner');
     localStorage.removeItem('mukhych_gh_repo');
     localStorage.removeItem('mukhych_gh_hashes');
+    localStorage.removeItem('mukhych_gh_declined'); // Сбрасываем и отказ
     alert('Привязка сброшена! Обнови страницу, чтобы ввести токен и репозиторий заново.');
   });
 }
 
 // Одноразовая привязка приватного репозитория на устройстве
-if (!GitHubVaultSync.getConfig().token) {
+const isGhDeclined = localStorage.getItem('mukhych_gh_declined') === 'true';
+
+if (!GitHubVaultSync.getConfig().token && !isGhDeclined) {
   const token = prompt('Вставь GitHub токен для синхронизации Obsidian (или нажми Отмена):');
   if (token) {
     const owner = prompt('Введи свой ник на GitHub:');
@@ -536,11 +561,74 @@ if (!GitHubVaultSync.getConfig().token) {
     if (owner && repo) {
       GitHubVaultSync.setConfig(token, owner, repo);
     }
+  } else {
+    // Пользователь нажал «Отмена» — запоминаем и больше не спрашиваем
+    localStorage.setItem('mukhych_gh_declined', 'true');
   }
 }
 
+
 GitHubVaultSync.syncNow(false);
 setInterval(() => GitHubVaultSync.syncNow(false), 3 * 60 * 1000);
+
+// === АВТООЧИСТКА ТЕХНИЧЕСКОГО МУСОРА ИЗ УЖЕ СОХРАНЁННЫХ ЧЕРТ И ГРУПП ===
+(function purgeTechGarbageFromSavedState() {
+  const isGarbageWord = (word) => {
+    if (!word) return true;
+    const norm = normalizeWord(String(word).replace(/^#/, ''));
+    const isShortLatin = /^[a-z]+$/.test(norm) && norm.length < 4;
+    return STOP_WORDS.has(norm) || TECH_STOP_WORDS.has(norm) || isShortLatin;
+  };
+
+  // 1. Чистим группы слов-триггеров в характере (Флиртушки, Гадость какая, Обожает)
+  if (window.mukhychCharacter && window.mukhychCharacter.state?.wordGroups) {
+    const groups = window.mukhychCharacter.state.wordGroups;
+    let charChanged = false;
+
+    ['flirt', 'disgust', 'adore'].forEach(groupKey => {
+      if (Array.isArray(groups[groupKey])) {
+        const cleaned = groups[groupKey].filter(w => !isGarbageWord(w));
+        if (cleaned.length !== groups[groupKey].length) {
+          groups[groupKey] = cleaned;
+          charChanged = true;
+        }
+      }
+    });
+
+    if (charChanged) {
+      window.mukhychCharacter.saveState();
+    }
+  }
+
+  // 2. Чистим закреплённое слово-триггер и историю слов в мозге Мухыча
+  if (window.mukhychBrain && window.mukhychBrain.state?.traits?.trigger_word) {
+    const twTrait = window.mukhychBrain.state.traits.trigger_word;
+    let brainChanged = false;
+
+    if (twTrait.lockedValue && isGarbageWord(twTrait.lockedValue)) {
+      twTrait.lockedValue = null;
+      twTrait.mode = 'random';
+      brainChanged = true;
+    }
+
+    if (twTrait.history) {
+      Object.keys(twTrait.history).forEach(w => {
+        if (isGarbageWord(w)) {
+          delete twTrait.history[w];
+          brainChanged = true;
+        }
+      });
+    }
+
+    if (brainChanged) {
+      window.mukhychBrain.saveState();
+    }
+  }
+
+  // 3. Сразу пересчитываем слова на основе очищенных заметок
+  analyzeFromMemory([]);
+})();
+
 
 
 

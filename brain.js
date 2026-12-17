@@ -14,8 +14,8 @@ class MukhychBrain {
   }
 
   getDefaultState(periodStart = null, nextPeriodThreshold = 4, deathInheritance = null, pastHeardSongs = []) {
-    const relationships = ['in_love', 'enemy', 'obsession', 'friendly'];
-    const initialRelationship = relationships[Math.floor(Math.random() * relationships.length)];
+    const startingRelationships = ['in_love', 'enemy', 'friendly'];
+    const initialRelationship = startingRelationships[Math.floor(Math.random() * startingRelationships.length)];
     const todayStr = this.getLocalDateStr();
     const handRoll = Math.random();
     const handedness = handRoll < 0.89 ? 'right' : (handRoll < 0.99 ? 'left' : 'ambidextrous');
@@ -100,8 +100,54 @@ class MukhychBrain {
       this.saveState(parsed);
     }
 
+        this.migrateState(parsed);
+    this.saveState(parsed);
     return parsed;
   }
+
+  migrateState(state) {
+    const defaults = this.getDefaultState(state.periodStart);
+
+    // 1. Автоматически добавляем любые новые поля из getDefaultState
+    for (const [key, defaultVal] of Object.entries(defaults)) {
+      if (state[key] === undefined || state[key] === null) {
+        state[key] = defaultVal;
+      }
+    }
+
+    // 2. Проверяем актуальность отношения
+    const validRelationships = ['in_love', 'enemy', 'obsession', 'friendly'];
+    if (!validRelationships.includes(state.relationship)) {
+      const startingPool = ['in_love', 'enemy', 'friendly'];
+      state.relationship = startingPool[Math.floor(Math.random() * startingPool.length)];
+    }
+
+    // 3. Проверяем черты в state.traits
+    if (state.traits && typeof state.traits === 'object') {
+      for (const [traitKey, traitObj] of Object.entries(state.traits)) {
+        if (!traitObj || typeof traitObj !== 'object') {
+          delete state.traits[traitKey];
+          continue;
+        }
+        if (!traitObj.history || typeof traitObj.history !== 'object') {
+          traitObj.history = {};
+        }
+        if (traitObj.lockedValue === '') {
+          traitObj.lockedValue = null;
+          traitObj.mode = 'random';
+        }
+      }
+    }
+
+    // 4. Страхуем статистику игрока
+    if (!state.playerStats || typeof state.playerStats !== 'object') {
+      state.playerStats = defaults.playerStats;
+    } else {
+      state.playerStats.dailyPlaySeconds = state.playerStats.dailyPlaySeconds || {};
+      state.playerStats.sleepLogs = Array.isArray(state.playerStats.sleepLogs) ? state.playerStats.sleepLogs : [];
+    }
+  }
+
 
   saveState(stateToSave = this.state) {
     localStorage.setItem(this.storageKey, JSON.stringify(stateToSave));

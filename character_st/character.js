@@ -31,7 +31,7 @@ class MukhychCharacter {
     };
   }
 
-  loadState() {
+    loadState() {
     const raw = localStorage.getItem(this.storageKey);
     if (!raw) {
       const fresh = this.getDefaultState();
@@ -39,9 +39,39 @@ class MukhychCharacter {
       return fresh;
     }
     const parsed = JSON.parse(raw);
+    this.migrateState(parsed);
     this.syncMoodToBrain(parsed.currentMood);
+    this.saveState(parsed);
     return parsed;
   }
+
+  migrateState(state) {
+    const defaults = this.getDefaultState();
+
+    // Подставляем любые новые поля, которые добавятся позже
+    for (const [key, defaultVal] of Object.entries(defaults)) {
+      if (state[key] === undefined || state[key] === null) {
+        state[key] = defaultVal;
+      }
+    }
+
+    // Пересчитываем currentMood строго из moodScore на случай изменения порогов (0-10)
+    state.moodScore = Math.max(0, Math.min(10, Number(state.moodScore) || 5));
+    state.currentMood = this.scoreToMoodKey(state.moodScore);
+
+    // Проверяем группы слов-триггеров и их актуальные лимиты (flirt: 2, disgust: 4, adore: 2)
+    state.wordGroups = state.wordGroups || { flirt: [], disgust: [], adore: [] };
+    const groupLimits = { flirt: 2, disgust: 4, adore: 2 };
+
+    for (const [groupKey, limit] of Object.entries(groupLimits)) {
+      if (!Array.isArray(state.wordGroups[groupKey])) {
+        state.wordGroups[groupKey] = [];
+      } else if (state.wordGroups[groupKey].length > limit) {
+        state.wordGroups[groupKey] = state.wordGroups[groupKey].slice(0, limit);
+      }
+    }
+  }
+
 
   saveState(stateToSave = this.state) {
     localStorage.setItem(this.storageKey, JSON.stringify(stateToSave));
