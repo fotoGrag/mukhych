@@ -6,7 +6,7 @@ class MukhychWorld {
     this.isLookingBack = false;
             this.mukhychSprites = {
       idle: {
-        front: ['assets/emotions/idle%20front/idle_front_tilt.png'], // Используем новый вытянутый кадр вместо старого
+        front: ['assets/neutral/idle/idle_front.png'],
         side: ['assets/neutral/idle/idle_side.png'],
         back: ['assets/neutral/idle/idle_back.png']
       },
@@ -26,8 +26,10 @@ class MukhychWorld {
         front: [
           'assets/neutral/walk/walk_front_1.png',
           'assets/neutral/walk/walk_front_2.png',
+          'assets/neutral/idle/idle_front.png',
           'assets/neutral/walk/walk_front_3.png',
-          'assets/neutral/walk/walk_front_4.png'
+          'assets/neutral/walk/walk_front_4.png',
+          'assets/neutral/idle/idle_front.png'
         ],
         back: [
           'assets/neutral/walk/walk_back_1.png',
@@ -69,6 +71,19 @@ class MukhychWorld {
     }
   }
 
+  ensureBackBgLayer() {
+    const mainBg = document.getElementById('roomWorldLayer');
+    if (!mainBg) return null;
+    let backBg = document.getElementById('roomBackWorldLayer');
+    if (!backBg) {
+      backBg = document.createElement('div');
+      backBg.id = 'roomBackWorldLayer';
+      backBg.style.cssText = 'position:absolute; inset:0; width:100%; height:100%; background-size:cover; background-position:center; display:none; z-index:1;';
+      mainBg.parentElement.insertBefore(backBg, mainBg.nextSibling);
+    }
+    return backBg;
+  }
+
   loadRoom(roomId) {
     const room = this.rooms[roomId];
     if (!room) {
@@ -82,13 +97,21 @@ class MukhychWorld {
 
     const bgEl = document.getElementById('roomWorldLayer');
     const backEl = document.getElementById('behindBackLayer');
+    const backBg = this.ensureBackBgLayer();
 
     if (backEl) backEl.style.display = 'none';
+    if (backBg) {
+      backBg.style.display = 'none';
+      if (room.assets.back && this.checkAsset(room.assets.back)) {
+        backBg.style.backgroundImage = `url('${room.assets.back}')`;
+      }
+    }
     if (bgEl) {
       bgEl.style.display = 'block';
       bgEl.style.width = '150%';
       bgEl.style.left = '-25%';
       bgEl.style.transform = 'translateX(0%)';
+      bgEl.style.transition = 'none';
       if (this.checkAsset(room.assets.bg)) {
         bgEl.style.backgroundImage = `url('${room.assets.bg}')`;
         bgEl.classList.remove('placeholder-room');
@@ -122,15 +145,17 @@ class MukhychWorld {
     img.onload = () => {
       this.loadedAssets[path] = true;
       const bgEl = document.getElementById('roomWorldLayer');
-      if (bgEl && this.currentRoom) {
-        if (!this.isLookingBack && this.currentRoom.assets.bg === path) {
-          bgEl.style.backgroundImage = `url('${path}')`;
-          bgEl.classList.remove('placeholder-room');
-        } else if (this.isLookingBack && this.currentRoom.assets.back === path) {
+      const backBg = this.ensureBackBgLayer();
+      if (this.currentRoom) {
+        if (bgEl && this.currentRoom.assets.bg === path) {
           bgEl.style.backgroundImage = `url('${path}')`;
           bgEl.classList.remove('placeholder-room');
         }
+        if (backBg && this.currentRoom.assets.back === path) {
+          backBg.style.backgroundImage = `url('${path}')`;
+        }
       }
+
       if (typeof this.currentRoom?.renderRoomObjects === 'function') {
         this.currentRoom.renderRoomObjects();
       }
@@ -170,24 +195,20 @@ class MukhychWorld {
       }
     });
   }
-
   turnCamera(delta) {
     if (!this.currentRoom) return;
 
     const bgEl = document.getElementById('roomWorldLayer');
     const backEl = document.getElementById('behindBackLayer');
+    const backBg = this.ensureBackBgLayer();
 
     if (this.isLookingBack) {
       this.isLookingBack = false;
       this.cameraAngle = delta > 0 ? -70 : 70;
       if (backEl) backEl.style.display = 'none';
+      if (backBg) backBg.style.display = 'none';
       if (bgEl) {
         bgEl.style.display = 'block';
-        bgEl.style.width = '150%';
-        bgEl.style.left = '-25%';
-        if (this.checkAsset(this.currentRoom.assets.bg)) {
-          bgEl.style.backgroundImage = `url('${this.currentRoom.assets.bg}')`;
-        }
       }
     } else {
       this.cameraAngle += delta;
@@ -195,15 +216,9 @@ class MukhychWorld {
       if (this.cameraAngle > 100 || this.cameraAngle < -100) {
         this.isLookingBack = true;
         if (backEl) backEl.style.display = 'none';
-        if (bgEl) {
-          bgEl.style.display = 'block';
-          bgEl.style.width = '100%';
-          bgEl.style.left = '0%';
-          bgEl.style.transform = 'translateX(0%)';
-          const backAsset = this.currentRoom.assets.back;
-          if (backAsset && this.checkAsset(backAsset)) {
-            bgEl.style.backgroundImage = `url('${backAsset}')`;
-          }
+        if (bgEl) bgEl.style.display = 'none';
+        if (backBg) {
+          backBg.style.display = 'block';
         }
 
         if (typeof this.currentRoom.renderRoomObjects === 'function') {
@@ -244,31 +259,27 @@ class MukhychWorld {
       return;
     }
 
-    // Если комната сама решает, куда пойти (например, прогулка по дивану или слезть с него)
-    if (typeof this.currentRoom.pickCustomWalkTarget === 'function') {
-      const customTarget = this.currentRoom.pickCustomWalkTarget(this);
-      if (customTarget) {
-        this.mukhych.state = 'walking';
-        this.mukhych.targetX = customTarget.x;
-        this.mukhych.targetY = customTarget.y;
-        return;
-      }
-    }
+ const canSwitchZone = Date.now() > (this.mukhych.zoneSwitchCooldownUntil || 0);
+ if (!this.mukhych.onSurface && canSwitchZone && Math.random() < 0.30) {
+   this.mukhych.state = 'walking';
+   this.mukhych.switchingZone = true;
 
-    if (!this.mukhych.onSurface && Math.random() < 0.30) {
-      this.mukhych.state = 'walking';
-      this.mukhych.switchingZone = true;
+   // Даём комнате заранее знать о переходе (для будущего планирования прыжка на диван)
+   if (typeof this.currentRoom.pickCustomWalkTarget === 'function') {
+     this.currentRoom.pickCustomWalkTarget(this);
+   }
 
-      const side = window.mukhychBrain
-        ? window.mukhychBrain.pickApproachSide(this.mukhych.x)
-        : (Math.random() < 0.5 ? 'left' : 'right');
+   const side = window.mukhychBrain
+     ? window.mukhychBrain.pickApproachSide(this.mukhych.x)
+     : (Math.random() < 0.5 ? 'left' : 'right');
 
-      this.mukhych.targetX = side === 'left'
-        ? Math.floor(Math.random() * 13) + 12
-        : Math.floor(Math.random() * 13) + 75;
-      this.mukhych.targetY = 125;
-      return;
-    }
+   this.mukhych.targetX = side === 'left'
+     ? Math.floor(Math.random() * 13) + 12
+     : Math.floor(Math.random() * 13) + 75;
+   this.mukhych.targetY = 125;
+   return;
+ }
+
 
     this.mukhych.switchingZone = false;
     const isBackZone = this.mukhych.zone === 'back';
@@ -407,7 +418,7 @@ class MukhychWorld {
   }
 
   isEmotionLocked() {
-    return Boolean(this.mukhych.activeEmotion) && Date.now() < (this.mukhych.emotionHoldUntil || 0);
+    return Date.now() < (this.mukhych.emotionHoldUntil || 0);
   }
 
   startLoop() {
@@ -423,7 +434,7 @@ class MukhychWorld {
         return;
       }
 
-      if (Math.random() < 0.008) {
+       if (this.mukhych.state === 'idle' && Math.random() < 0.015) {
         this.pickNewWalkTarget();
       }
 
@@ -440,6 +451,7 @@ class MukhychWorld {
       } else if (mood === 'euphoria' || mood === 'inspired') {
         currentSpeed = 0.22;
       }
+      currentSpeed *= (this.mukhych.speedMultiplier || 1);
 
       if (this.mukhych.state === 'walking') {
         const dx = this.mukhych.targetX - this.mukhych.x;
@@ -455,12 +467,31 @@ class MukhychWorld {
             const nextBounds = this.mukhych.zone === 'back'
               ? (this.currentRoom.backWalkBounds || { minX: 25, maxX: 75, minY: 10, maxY: 85 })
               : (this.currentRoom.walkBounds || { minX: 18, maxX: 82, minY: 0, maxY: 95 });
-            this.mukhych.targetX = Math.floor(Math.random() * (nextBounds.maxX - nextBounds.minX)) + nextBounds.minX;
-            this.mukhych.targetY = Math.floor(Math.random() * (nextBounds.maxY - nextBounds.minY)) + nextBounds.minY;
-          } else {
-            this.mukhych.state = 'idle';
-            stepDistanceAccum = 0;
-          }
+
+            let tx = Math.floor(Math.random() * (nextBounds.maxX - nextBounds.minX)) + nextBounds.minX;
+            let ty = Math.floor(Math.random() * (nextBounds.maxY - nextBounds.minY)) + nextBounds.minY;
+
+            if (typeof this.currentRoom.isPointBlocked === 'function') {
+              let guard = 0;
+              while (this.currentRoom.isPointBlocked(tx, ty, this.mukhych.zone) && guard < 20) {
+                tx = Math.floor(Math.random() * (nextBounds.maxX - nextBounds.minX)) + nextBounds.minX;
+                ty = Math.floor(Math.random() * (nextBounds.maxY - nextBounds.minY)) + nextBounds.minY;
+                guard++;
+              }
+            }
+
+            this.mukhych.targetX = tx;
+            this.mukhych.targetY = ty;
+
+       } else {
+         this.mukhych.state = 'idle';
+         this.mukhych.descendingSurface = false;
+         stepDistanceAccum = 0;
+         if (typeof this.currentRoom.onReachTarget === 'function') {
+           this.currentRoom.onReachTarget(this);
+         }
+       }
+
           this.renderSprite();
         } else {
           const nextFacing = Math.abs(dx) > 0.2 ? (dx > 0 ? -1 : 1) : this.mukhych.facing;
@@ -472,7 +503,7 @@ class MukhychWorld {
             nextDir = dy > 0 ? 'front' : 'back';
           }
 
-          if (!this.mukhych.isTurning) {
+          if (!this.mukhych.isTurning && !this.mukhych.descendingMode) {
             this.changeDirection(nextDir, nextFacing);
           }
 
@@ -482,11 +513,18 @@ class MukhychWorld {
           this.mukhych.x += stepX;
           this.mukhych.y += stepY;
 
-                    if (!this.mukhych.onSurface && typeof this.currentRoom.isPointBlocked === 'function') {
+          if (!this.mukhych.onSurface && !this.mukhych.descendingSurface && typeof this.currentRoom.isPointBlocked === 'function') {
             if (this.currentRoom.isPointBlocked(this.mukhych.x, this.mukhych.y, this.mukhych.zone)) {
-              this.mukhych.x -= stepX;
-              this.mukhych.y -= stepY;
+              this.mukhych.x -= stepX * 2;
+              this.mukhych.y -= stepY * 2;
               this.pickNewWalkTarget();
+              // Не даём ему зависнуть в idle прямо на углу мебели — сразу идём к свободной точке
+              if (this.mukhych.state === 'idle') {
+                const b = this.currentRoom.backWalkBounds || { minX: 30, maxX: 75, minY: 55, maxY: 88 };
+                this.mukhych.state = 'walking';
+                this.mukhych.targetX = b.maxX - 5;
+                this.mukhych.targetY = b.maxY - 5;
+              }
               return;
             }
           }
@@ -572,7 +610,8 @@ class MukhychWorld {
     const scale = p.minScale + depthFactor * (p.maxScale - p.minScale);
     const perspectiveX = 50 + (this.mukhych.x - 50) * (0.55 + 0.45 * depthFactor);
 
-    spriteEl.style.left = `${perspectiveX}%`;
+    const cameraShiftX = this.isLookingBack ? 0 : (-this.cameraAngle * 0.375);
+    spriteEl.style.left = `${perspectiveX + cameraShiftX}%`;
     spriteEl.style.bottom = `${bottomPos}%`;
     spriteEl.style.zIndex = Math.round(10 + depthFactor * 50 + (this.mukhych.onSurface ? 25 : 0));
     spriteEl.style.transformOrigin = 'bottom center';

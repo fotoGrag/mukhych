@@ -19,7 +19,7 @@ const BedroomLocation = {
   backPerspective: {
     floorTopPercent: 18,
     floorBottomPercent: -45,
-    minScale: 1.45,
+    minScale: 0.95,
     maxScale: 3.1
   },
 
@@ -49,7 +49,7 @@ const BedroomLocation = {
   },
 
   // Настройки поверхности дивана
-  sofaSeatHeightPercent: 20.5, // Высота горизонтальной поверхности подушек от низа дивана
+  sofaSeatHeightPercent: 23.5, // Высота горизонтальной поверхности подушек от низа дивана
   canSitOnSofa: true,
 
   // Динамическая позиция дивана с учётом того, сдвинут он или нет
@@ -87,10 +87,10 @@ const BedroomLocation = {
     const worldCenterX = this.screenXToWorldX(pos.centerX, pos.centerY);
     return {
       centerX: worldCenterX,
-      minX: worldCenterX - 32,
-      maxX: worldCenterX + 32,
-      minY: pos.centerY - 12,
-      maxY: pos.centerY + 14
+      minX: 0,                  // Закрываем весь левый край комнаты за диваном
+      maxX: worldCenterX + 36,  // И правый край с небольшим запасом
+      minY: 0,                  // От самой задней стенки
+      maxY: pos.centerY + 18    // И передний край дивана с запасом
     };
   },
 
@@ -102,21 +102,22 @@ const BedroomLocation = {
     return x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;
   },
 
-    // Две горизонтальные оси на поверхности дивана: передняя (у края) и глубокая (ближе к спинке)
+  // Две горизонтальные оси на поверхности дивана: передняя (у края) и глубокая (ближе к спинке)
   getSofaSeatTarget() {
     const pos = this.getSofaDynamicConfig();
-    const seatVisualCenterX = pos.centerX - 2;
-    const targetScreenX = seatVisualCenterX + (Math.random() * 34 - 17);
+    const seatVisualCenterX = pos.centerX - 4;
+    const targetScreenX = seatVisualCenterX + (Math.random() * 28 - 14);
 
-    // Выбираем либо переднюю дорожку (y = pos.centerY), либо глубокую к спинке (y = pos.centerY - 6)
+    // Выбираем либо переднюю дорожку (y = pos.centerY), либо глубокую к спинке (y = pos.centerY - 5)
     const isDeepLane = Math.random() < 0.5;
-    const targetY = isDeepLane ? (pos.centerY - 6) : pos.centerY;
+    const targetY = isDeepLane ? (pos.centerY - 5) : pos.centerY;
 
     return {
       x: this.screenXToWorldX(targetScreenX, targetY),
       y: targetY
     };
   },
+
 
 
   // Универсальные методы для движка locations.js:
@@ -138,20 +139,61 @@ const BedroomLocation = {
     return 0;
   },
 
+  // Флаг на будущее: запрыгивание на диван с разбега при переходе с переднего плана (пока выключено)
+  enableSofaJumpMechanics: false,
+
   pickCustomWalkTarget(world) {
-    if (world.mukhych.zone !== 'back') return null;
     const sofaItem = this.state.items.find(i => i.id === 'sofa');
     if (!sofaItem || sofaItem.status !== 'in_room') {
       world.mukhych.onSurface = false;
+      world.mukhych.approachingSofa = false;
+      world.mukhych.descendingMode = null;
+      world.mukhych.plannedSofaJump = false;
       return null;
     }
 
-    // Если уже на диване — либо слезает на пол, либо гуляет по двум осям подушек
+    // 1. Если он в ПЕРЕДНЕЙ зоне и только что решил перейти назад (switchingZone) —
+    // закладываем решение о прыжке с разбега ДО перехода на задний фон (пока выключено)
+    if (this.enableSofaJumpMechanics && world.mukhych.zone === 'front' && world.mukhych.switchingZone) {
+      if (Math.random() < 0.25) {
+        world.mukhych.plannedSofaJump = true;
+        // С небольшим шансом (30%) он забудет прибавить скорость и потом споткнётся/упадёт
+        world.mukhych.willFailSofaJump = Math.random() < 0.30;
+        if (!world.mukhych.willFailSofaJump) {
+          world.mukhych.speedMultiplier = 1.35; // Чуть прибавляет скорость для прыжка
+        }
+      }
+      return null;
+    }
+
+    if (world.mukhych.zone !== 'back') return null;
+
+    // 2. Если на заднем фоне уже запланирован прыжок на диван с разбега
+    if (this.enableSofaJumpMechanics && world.mukhych.plannedSofaJump) {
+      world.mukhych.plannedSofaJump = false;
+      const sb = this.getSofaBounds();
+      world.mukhych.jumpingToSofa = true;
+      return {
+        x: Math.max(22, Math.min(68, sb.centerX)),
+        y: Math.min(86, sb.maxY + 2)
+      };
+    }
+
+    // 3. Если уже на диване — либо слезает на пол (задом или передом), либо гуляет по двум осям подушек
     if (world.mukhych.onSurface) {
       if (Math.random() < 0.45) {
         const sb = this.getSofaBounds();
+        const descendWay = Math.random() < 0.5 ? 'back' : 'front';
+
         world.mukhych.onSurface = false;
+        world.mukhych.descendingSurface = true;
+        world.mukhych.descendingMode = descendWay;
         world.mukhych.sofaCooldownUntil = Date.now() + 3 * 60 * 1000;
+        // Запрещаем сразу телепортироваться/срываться в переднюю зону 8 секунд после спуска
+        world.mukhych.zoneSwitchCooldownUntil = Date.now() + 8000;
+
+        world.changeDirection(descendWay);
+
         return {
           x: Math.max(20, Math.min(80, sb.centerX + (Math.random() * 24 - 12))),
           y: Math.min(88, sb.maxY + 8)
@@ -160,15 +202,97 @@ const BedroomLocation = {
       return this.getSofaSeatTarget();
     }
 
-    // Если на полу сзади — с небольшим шансом запрыгивает на диван
+    // 4. Обычный заход на диван с пола: подходит вплотную и замедляется, чтобы спокойно залезть
     const canClimbSofa = Date.now() > (world.mukhych.sofaCooldownUntil || 0);
     if (this.canSitOnSofa && canClimbSofa && Math.random() < 0.15) {
-      world.mukhych.onSurface = true;
-      return this.getSofaSeatTarget();
+      const sb = this.getSofaBounds();
+      world.mukhych.approachingSofa = true;
+      world.mukhych.speedMultiplier = 0.65; // Замедляется перед тем как залезть на диван
+      return {
+        x: Math.max(22, Math.min(68, sb.centerX + (Math.random() * 20 - 10))),
+        y: Math.min(86, sb.maxY + 3)
+      };
     }
 
     return null;
   },
+
+  // Вызывается в locations.js, как только Мухыч дошёл до точки назначения
+  onReachTarget(world) {
+    // А. Обычный заход на диван (замедленный, с чёткой паузой 1.8 сек под спрайт залезания)
+    if (world.mukhych.approachingSofa) {
+      world.mukhych.approachingSofa = false;
+      world.mukhych.switchingZone = false;
+      world.mukhych.speedMultiplier = 1.0; // Возвращаем нормальную скорость
+      world.mukhych.state = 'idle';
+      world.changeDirection('back');
+
+      world.showSubtitle('[ЗАГЛУШКА: Мухыч неспешно забирается на диван]');
+      // Ставим удержание с небольшим запасом (2100 мс > 1800 мс), чтобы startLoop не перехватил цель раньше времени
+      world.mukhych.emotionHoldUntil = Date.now() + 2100;
+
+      setTimeout(() => {
+        if (world.mukhych.zone !== 'back') return;
+        const seatTarget = this.getSofaSeatTarget();
+        world.mukhych.switchingZone = false;
+        world.mukhych.descendingMode = null;
+        world.mukhych.onSurface = true;
+        world.mukhych.x = seatTarget.x;
+        world.mukhych.y = seatTarget.y;
+        world.mukhych.state = 'idle';
+        world.mukhych.emotionHoldUntil = 0;
+        world.renderSprite();
+      }, 1800);
+      return;
+    }
+
+
+    // Б. Заготовка под прыжок с разбега (сработает только если включить enableSofaJumpMechanics = true)
+    if (world.mukhych.jumpingToSofa) {
+      world.mukhych.jumpingToSofa = false;
+      world.mukhych.speedMultiplier = 1.0;
+      const failed = Boolean(world.mukhych.willFailSofaJump);
+      world.mukhych.willFailSofaJump = false;
+
+      if (failed) {
+        // Не прибавил скорость -> споткнулся и упал перед диваном
+        world.mukhych.state = 'idle';
+        world.showSubtitle('[ЗАГЛУШКА: Мухыч не допрыгнул до дивана и упал]');
+        world.mukhych.emotionHoldUntil = Date.now() + 2200;
+      } else {
+        // Успешно запрыгнул с разбега
+        world.showSubtitle('[ЗАГЛУШКА: Мухыч с разбега запрыгивает на диван]');
+        world.mukhych.emotionHoldUntil = Date.now() + 1100;
+        setTimeout(() => {
+          if (world.mukhych.zone !== 'back') return;
+          const seatTarget = this.getSofaSeatTarget();
+          world.mukhych.onSurface = true;
+          world.mukhych.x = seatTarget.x;
+          world.mukhych.y = seatTarget.y;
+          world.mukhych.state = 'idle';
+          world.renderSprite();
+        }, 1100);
+      }
+      return;
+    }
+
+    // В. Спустился с дивана на пол -> финальный кадр-заглушка слезания (задом или передом)
+    if (world.mukhych.descendingMode) {
+      const way = world.mukhych.descendingMode;
+      world.mukhych.descendingMode = null;
+      world.mukhych.state = 'idle';
+      world.changeDirection(way);
+
+      const stubLabel = way === 'back'
+        ? '[ЗАГЛУШКА: Мухыч слезает с дивана задом]'
+        : '[ЗАГЛУШКА: Мухыч слезает с дивана передом]';
+
+      world.showSubtitle(stubLabel);
+      world.mukhych.emotionHoldUntil = Date.now() + 1400;
+      world.renderSprite();
+    }
+  },
+
 
 
   state: JSON.parse(localStorage.getItem('mukhych_bedroom_state')) || {
@@ -400,7 +524,7 @@ const BedroomLocation = {
   },
 
   async renderRoomObjects() {
-    const roomLayer = document.getElementById('roomWorldLayer');
+  const roomLayer = document.getElementById('gameViewport');
     if (!roomLayer) return;
 
     let propsContainer = document.getElementById('bedroomPropsLayer');

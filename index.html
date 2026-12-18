@@ -23,16 +23,13 @@
 
   <!-- ОСНОВНОЙ ИГРОВОЙ ЭКРАН (Комната) -->
   <div id="gameViewport">
-    <div id="roomWorldLayer" class="placeholder-room">
-      <div id="mukhychSprite" class="placeholder-sprite"></div>
-    </div>
+    <div id="roomWorldLayer" class="placeholder-room"></div>
+    <div id="roomBackWorldLayer" style="position:absolute; inset:0; width:100%; height:100%; background-size:cover; background-position:center; display:none; z-index:1;"></div>
 
-    <!-- Сцена ЗА СПИНОЙ (появляется при развороте назад) -->
-    <div id="behindBackLayer" class="placeholder-room" style="display:none; position:absolute; inset:0; background-size:cover; background-position:center;">
-      <div class="room-label">ЗА СПИНОЙ (assets/room_back.png)</div>
-    </div>
+    <!-- Спрайт Мухыча -->
+    <div id="mukhychSprite" class="placeholder-sprite"></div>
 
-    <!-- Кнопки поворота взгляда (дублируют свайпы для удобства на ПК и телефоне) -->
+    <!-- Кнопки поворота взгляда -->
     <button class="look-btn left" onclick="window.mukhychWorld.turnCamera(-35, true)">◀ ВЛЕВО</button>
     <button class="look-btn right" onclick="window.mukhychWorld.turnCamera(35, true)">ВПРАВО ▶</button>
 
@@ -62,19 +59,69 @@
       <div id="output" class="output-panel"></div>
     </div>
   </div>
+  <script>
+    (async function autoLoadFreshBuild() {
+      const GH_USER = 'fotoGrag';
+      const GH_REPO = 'mukhych';
 
-<script src="memory.js"></script>
-<script src="brain.js"></script>
-<script src="character_st/names_db.js"></script>
-<script src="character_st/character.js"></script>
-<script src="locations.js"></script>
-<script src="rooms/bedroom.js"></script>
-<script src="parser.js"></script>
-<script src="story.js"></script>
+      let versionTag = localStorage.getItem('mukhych_last_commit_sha') || String(Date.now());
 
+      try {
+        // Тихо проверяем хеш последнего коммита на GitHub (без кэширования самого запроса)
+        const apiBase = ['https://', 'api.', 'github.com', '/repos/'].join('');
+        const res = await fetch(`${apiBase}${GH_USER}/${GH_REPO}/commits/main?t=${Date.now()}`, {
+          cache: 'no-store'
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.sha) {
+            versionTag = data.sha.slice(0, 8);
+            localStorage.setItem('mukhych_last_commit_sha', versionTag);
+          }
+        }
+      } catch (e) {
+        // Если нет интернета — используем последний сохранённый хеш
+      }
+
+      // Обновляем версию CSS на фоне
+      const cssLink = document.querySelector('link[rel="stylesheet"]');
+      if (cssLink) {
+        cssLink.href = `style.css?v=${versionTag}`;
+      }
+
+      // Загружаем все скрипты строго по очереди со свежей версией
+      const scripts = [
+        'memory.js',
+        'brain.js',
+        'character_st/names_db.js',
+        'character_st/character.js',
+        'locations.js',
+        'rooms/bedroom.js',
+        'parser.js',
+        'story.js'
+      ];
+
+      for (const src of scripts) {
+        await new Promise((resolve) => {
+          const s = document.createElement('script');
+          s.src = `${src}?v=${versionTag}`;
+          s.onload = resolve;
+          s.onerror = resolve;
+          document.body.appendChild(s);
+        });
+      }
+    })();
+
+    document.addEventListener('gesturestart', function(e) { e.preventDefault(); });
+  </script>
 
   <script>
     document.addEventListener('gesturestart', function(e) { e.preventDefault(); });
+  </script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
   </script>
 </body>
 </html>
