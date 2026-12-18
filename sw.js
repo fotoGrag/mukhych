@@ -1,20 +1,26 @@
-const CACHE_NAME = 'mukhych-offline-v1';
+const CACHE_NAME = 'mukhych-offline-v2';
 
-// При установке кэшируем базовые файлы
 self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
 });
 
-// Стратегия Network First: если интернет есть — берём свежее и обновляем кэш; если нет — отдаём из кэша
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
+  const url = new URL(event.request.url);
+  // Не кэшируем запросы к API GitHub
+  if (url.hostname.includes('github.com')) return;
+
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-store' })
       .then((response) => {
         if (response && response.status === 200) {
           const clone = response.clone();

@@ -60,36 +60,18 @@
     </div>
   </div>
   <script>
-    (async function autoLoadFreshBuild() {
+    (function loadGameInstantWithBackgroundUpdate() {
       const GH_USER = 'fotoGrag';
       const GH_REPO = 'mukhych';
 
-      let versionTag = localStorage.getItem('mukhych_last_commit_sha') || String(Date.now());
+      // 1. Берём уже сохранённую версию (старт за 0 мс, без ожидания сети!)
+      let versionTag = localStorage.getItem('mukhych_last_commit_sha') || 'v1';
 
-      try {
-        // Тихо проверяем хеш последнего коммита на GitHub (без кэширования самого запроса)
-        const apiBase = ['https://', 'api.', 'github.com', '/repos/'].join('');
-        const res = await fetch(`${apiBase}${GH_USER}/${GH_REPO}/commits/main?t=${Date.now()}`, {
-          cache: 'no-store'
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data && data.sha) {
-            versionTag = data.sha.slice(0, 8);
-            localStorage.setItem('mukhych_last_commit_sha', versionTag);
-          }
-        }
-      } catch (e) {
-        // Если нет интернета — используем последний сохранённый хеш
-      }
-
-      // Обновляем версию CSS на фоне
       const cssLink = document.querySelector('link[rel="stylesheet"]');
       if (cssLink) {
         cssLink.href = `style.css?v=${versionTag}`;
       }
 
-      // Загружаем все скрипты строго по очереди со свежей версией
       const scripts = [
         'memory.js',
         'brain.js',
@@ -101,27 +83,53 @@
         'story.js'
       ];
 
-      for (const src of scripts) {
-        await new Promise((resolve) => {
-          const s = document.createElement('script');
-          s.src = `${src}?v=${versionTag}`;
-          s.onload = resolve;
-          s.onerror = resolve;
-          document.body.appendChild(s);
+      // Грузим скрипты строго по порядку без блокировки на fetch
+      (async function loadSequentially() {
+        for (const src of scripts) {
+          await new Promise((resolve) => {
+            const s = document.createElement('script');
+            s.src = `${src}?v=${versionTag}`;
+            s.onload = resolve;
+            s.onerror = resolve;
+            document.body.appendChild(s);
+          });
+        }
+      })();
+
+      // 2. Параллельно НА ФОНЕ проверяем новый коммит на GitHub (с таймаутом 3 секунды)
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 3000);
+
+      const apiBase = ['https://', 'api.', 'github.com', '/repos/'].join('');
+      fetch(`${apiBase}${GH_USER}/${GH_REPO}/commits/main?t=${Date.now()}`, {
+        cache: 'no-store',
+        signal: controller.signal
+      })
+        .then(res => res.ok ? res.json() : null)
+        .then(async (data) => {
+          if (data && data.sha) {
+            const freshSha = data.sha.slice(0, 8);
+            if (freshSha !== versionTag) {
+              localStorage.setItem('mukhych_last_commit_sha', freshSha);
+              // Сбрасываем старый кэш Service Worker на фоне и мягко перезагружаем свежую сборку
+              if ('caches' in window) {
+                const keys = await caches.keys();
+                await Promise.all(keys.map(k => caches.delete(k)));
+              }
+              location.reload();
+            }
+          }
+        })
+        .catch(() => {
+          // Нет сети или таймаут 3 сек — спокойно продолжаем работать оффлайн
         });
-      }
     })();
 
-    document.addEventListener('gesturestart', function(e) { e.preventDefault(); });
-  </script>
-
-  <script>
-    document.addEventListener('gesturestart', function(e) { e.preventDefault(); });
-  </script>
-  <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('sw.js').catch(() => {});
     }
+
+    document.addEventListener('gesturestart', function(e) { e.preventDefault(); });
   </script>
 </body>
 </html>
