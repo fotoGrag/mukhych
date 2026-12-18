@@ -59,6 +59,7 @@ class MukhychWorld {
     };
 
     this.loadedAssets = {};
+    this.imageCache = {}; // Держим декодированные картинки в RAM, чтобы iOS Safari не моргал
     this.preloadAllSprites();
     this.initControls();
     this.startLoop();
@@ -142,6 +143,7 @@ class MukhychWorld {
     if (!path) return false;
     if (this.loadedAssets[path] !== undefined) return this.loadedAssets[path];
     const img = new Image();
+    this.imageCache[path] = img;
     img.onload = () => {
       this.loadedAssets[path] = true;
       const bgEl = document.getElementById('roomWorldLayer');
@@ -656,8 +658,17 @@ class MukhychWorld {
     spriteEl.style.transform = `translateX(-50%) scale(${scale * flipX}, ${scale})`;
 
     if (this.checkAsset(currentPath)) {
-      spriteEl.innerHTML = `<img src="${currentPath}" alt="Мухыч">`;
       spriteEl.classList.remove('placeholder-sprite');
+      let imgEl = spriteEl.querySelector('img');
+      if (!imgEl) {
+        spriteEl.innerHTML = '';
+        imgEl = document.createElement('img');
+        imgEl.alt = 'Мухыч';
+        spriteEl.appendChild(imgEl);
+      }
+      if (imgEl.getAttribute('src') !== currentPath) {
+        imgEl.src = currentPath;
+      }
     } else {
       spriteEl.classList.add('placeholder-sprite');
       const actionText = this.mukhych.state === 'walking' ? 'ИДЁТ' : 'СТОИТ';

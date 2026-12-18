@@ -534,21 +534,25 @@ const BedroomLocation = {
       propsContainer.style.cssText = 'position:absolute; inset:0; pointer-events:none; z-index:5;';
       roomLayer.appendChild(propsContainer);
     }
-    propsContainer.innerHTML = '';
 
     const isBack = Boolean(window.mukhychWorld?.isLookingBack);
     const sofaItem = this.state.items.find(i => i.id === 'sofa');
     const sofaSideMatch = (this.furnitureVisuals.sofa.side === 'back') === isBack;
 
-    if (sofaItem && sofaItem.status === 'in_room' && sofaSideMatch) {
+    let sofaEl = document.getElementById('bedroomSofaObj');
+    if (sofaItem && sofaItem.status === 'in_room') {
       const cfg = this.furnitureVisuals.sofa;
       const dyn = this.getSofaDynamicConfig();
       const depth = dyn.centerY / 100;
       const p = isBack ? this.backPerspective : this.perspective;
       const bottomPos = p.floorTopPercent - depth * (p.floorTopPercent - p.floorBottomPercent);
 
-      const sofaEl = document.createElement('div');
-      sofaEl.id = 'bedroomSofaObj';
+      if (!sofaEl) {
+        sofaEl = document.createElement('div');
+        sofaEl.id = 'bedroomSofaObj';
+        propsContainer.appendChild(sofaEl);
+      }
+
       sofaEl.style.cssText = `
         position: absolute;
         left: ${dyn.centerX}%;
@@ -558,21 +562,25 @@ const BedroomLocation = {
         transform: translateX(-50%) rotate(${dyn.rot}deg);
         transition: left 0.35s cubic-bezier(0.2, 1.4, 0.4, 1), bottom 0.35s ease, transform 0.35s ease;
         z-index: ${Math.round(10 + depth * 50)};
-        display: flex;
+        display: ${sofaSideMatch ? 'flex' : 'none'};
         align-items: flex-end;
         justify-content: center;
       `;
 
       if (window.mukhychWorld && window.mukhychWorld.checkAsset(cfg.sprite)) {
-        sofaEl.innerHTML = `<img src="${cfg.sprite}" style="width:100%; height:100%; object-fit:contain;" alt="Диван">`;
-      } else {
+        if (!sofaEl.querySelector('img')) {
+          sofaEl.innerHTML = `<img src="${cfg.sprite}" style="width:100%; height:100%; object-fit:contain;" alt="Диван">`;
+        }
+      } else if (!sofaEl.dataset.placeholderSet) {
+        sofaEl.dataset.placeholderSet = '1';
         sofaEl.innerHTML = `
           <div style="width:100%; height:70%; border:2px dashed #5c5449; background:rgba(24,22,20,0.65); color:#a89984; display:flex; align-items:center; justify-content:center; font-size:12px;">
             [ДИВАН: ${this.state.furnitureLayout}]
           </div>
         `;
       }
-      propsContainer.appendChild(sofaEl);
+    } else if (sofaEl) {
+      sofaEl.remove();
     }
 
     if (this.state.wallStickers.length > 0 && window.mukhychMemory) {
