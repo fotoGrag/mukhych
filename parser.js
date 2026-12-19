@@ -456,10 +456,16 @@ const GitHubVaultSync = {
       let hasUpdates = false;
       let loadedCount = 0;
 
-      const mdBlobs = treeData.tree.filter(item => item.type === 'blob' && item.path.toLowerCase().endsWith('.md'));
+      const mdBlobs = treeData.tree.filter(item => {
+        if (item.type !== 'blob') return false;
+        const baseName = item.path.split('/').pop();
+        if (/^README/i.test(baseName)) return false;
+        const isImage = /^IMG_/i.test(baseName) || /\.(jpg|jpeg|png|webp|gif|heic)$/i.test(baseName);
+        return item.path.toLowerCase().endsWith('.md') || !isImage;
+      });
 
       if (showDebug && mdBlobs.length === 0) {
-        alert(`Связь с ${owner}/${repo} есть, но файлов с расширением .md в ветке main не найдено (всего файлов: ${treeData.tree.length}).`);
+        alert(`Связь с ${owner}/${repo} есть, но заметок не найдено (всего файлов: ${treeData.tree.length}).`);
         return;
       }
 
@@ -471,10 +477,6 @@ const GitHubVaultSync = {
         if (!blobRes.ok) continue;
         const blobData = await blobRes.json();
         const text = this.decodeBase64UTF8(blobData.content);
-
-        const imgs = [...text.matchAll(/!\[\[([^\]]+\.(?:jpg|jpeg|png|webp|gif|heic))\]\]/gi)]
-          .map(m => m[1].split('/').pop().toLowerCase());
-        imgs.forEach(img => neededImages.add(img));
 
         await window.mukhychMemory.saveNote({
           name: fileName,
@@ -488,11 +490,13 @@ const GitHubVaultSync = {
         loadedCount++;
       }
 
-      if (neededImages.size > 0) {
-        const imgBlobs = treeData.tree.filter(item =>
-          item.type === 'blob' && neededImages.has(item.path.split('/').pop().toLowerCase())
-        );
+      const imgBlobs = treeData.tree.filter(item => {
+        if (item.type !== 'blob') return false;
+        const baseName = item.path.split('/').pop();
+        return /^IMG_/i.test(baseName) || /\.(jpg|jpeg|png|webp|gif|heic)$/i.test(baseName);
+      });
 
+      if (imgBlobs.length > 0) {
         for (const item of imgBlobs) {
           const fileName = item.path.split('/').pop();
           if (savedHashes[item.path] === item.sha) continue;
@@ -512,15 +516,20 @@ const GitHubVaultSync = {
       if (hasUpdates) {
         localStorage.setItem('mukhych_gh_hashes', JSON.stringify(savedHashes));
         await analyzeFromMemory([]);
-        if (showDebug) alert(`Успешно загружено заметок: ${loadedCount}`);
+        if (typeof BedroomLocation !== 'undefined' && BedroomLocation.stickPhotosImmediatelyForTest) {
+          BedroomLocation.cachedStickerUrls = null;
+          await BedroomLocation.stickPhotosImmediatelyForTest(window.mukhychWorld);
+        }
+        if (showDebug) alert(`Успешно обновлено! Новых заметок: ${loadedCount}, фото в базе: ${imgBlobs.length}`);
       } else if (showDebug) {
-        alert(`Новых изменений нет (все ${mdBlobs.length} .md заметок уже в памяти).`);
+        alert(`Новых изменений нет (заметок: ${mdBlobs.length}, фото: ${imgBlobs.length} уже в памяти).`);
       }
     } catch (err) {
       alert(`Ошибка при обработке заметок: ${err.message}`);
     }
   }
 };
+
 
 window.GitHubVaultSync = GitHubVaultSync;
 

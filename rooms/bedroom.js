@@ -19,7 +19,7 @@ const BedroomLocation = {
   backPerspective: {
     floorTopPercent: 18,
     floorBottomPercent: -45,
-    minScale: 0.95,
+    minScale: 1.32,
     maxScale: 3.1
   },
 
@@ -337,6 +337,8 @@ const BedroomLocation = {
     if (favCam) this.setCameraModel(favCam);
 
     this.applyTraitsToRoom(brainState);
+    this.initStickerStyleDemoPanel();
+    this.stickPhotosImmediatelyForTest(world);
     this.renderRoomObjects();
   },
 
@@ -523,8 +525,193 @@ const BedroomLocation = {
     }
   },
 
-  async renderRoomObjects() {
-  const roomLayer = document.getElementById('gameViewport');
+  // === ВРЕМЕННАЯ ДЕМО-ПАНЕЛЬ ДЛЯ НАСТРОЙКИ СТИЛЯ ФОТО НА СТЕНЕ ===
+  debugInstantWallStickers: true,
+
+  getStickerStyleConfig() {
+    return JSON.parse(localStorage.getItem('mukhych_sticker_style_demo')) || {
+      grayscale: 85,
+      contrast: 135,
+      brightness: 105,
+      sepia: 25,
+      opacity: 92,
+      size: 64
+    };
+  },
+
+  saveStickerStyleConfig(cfg) {
+    localStorage.setItem('mukhych_sticker_style_demo', JSON.stringify(cfg));
+  },
+
+  generateWallStickerSpot() {
+    const wallRoll = Math.random();
+    if (wallRoll < 0.25) {
+      return {
+        wall: 'left',
+        x: Math.floor(Math.random() * 10) + 7,
+        y: Math.floor(Math.random() * 26) + 22,
+        rot: Math.floor(Math.random() * 12) - 6
+      };
+    } else if (wallRoll < 0.50) {
+      return {
+        wall: 'right',
+        x: Math.floor(Math.random() * 10) + 82,
+        y: Math.floor(Math.random() * 26) + 22,
+        rot: Math.floor(Math.random() * 12) - 6
+      };
+    } else {
+      let x = Math.floor(Math.random() * 50) + 25;
+      let y = Math.floor(Math.random() * 34) + 14;
+      if (x < 39 && y < 36) {
+        x = Math.floor(Math.random() * 34) + 41;
+      }
+      return {
+        wall: 'center',
+        x,
+        y,
+        rot: Math.floor(Math.random() * 24) - 12
+      };
+    }
+  },
+
+  async stickPhotosImmediatelyForTest(world) {
+    if (!this.debugInstantWallStickers || !window.mukhychMemory) return;
+    const images = await window.mukhychMemory.getAllImages();
+    if (!images || images.length === 0) return;
+
+    let added = false;
+    for (const img of images) {
+      if (this.state.wallStickers.length >= 6) break;
+      if (!this.state.wallStickers.some(s => s.fileName === img.fileName)) {
+        const spot = this.generateWallStickerSpot();
+        this.state.wallStickers.push({
+          fileName: img.fileName,
+          ...spot
+        });
+        added = true;
+      }
+    }
+
+    if (added) {
+      this.saveRoomState();
+      this.renderRoomObjects(true);
+      if (world) world.showSubtitle('*тест: наклеил фото на стену*');
+    }
+  },
+  initStickerStyleDemoPanel() {
+    if (document.getElementById('stickerDemoToggleBtn')) return;
+
+    const btn = document.createElement('button');
+    btn.id = 'stickerDemoToggleBtn';
+    btn.textContent = '[СТИЛЬ ФОТО]';
+    btn.style.cssText = `
+      position: fixed; top: 10px; left: 10px; z-index: 500;
+      background: rgba(22, 21, 20, 0.85); color: #d79921;
+      border: 1px solid #5c5449; padding: 6px 10px;
+      font-family: inherit; font-size: 11px;
+    `;
+    document.body.appendChild(btn);
+
+    const panel = document.createElement('div');
+    panel.id = 'stickerDemoPanel';
+    panel.style.cssText = `
+      display: none; position: fixed; top: 42px; left: 10px; z-index: 500;
+      width: 255px; max-height: 82vh; overflow-y: auto;
+      background: rgba(22, 21, 20, 0.92);
+      border: 1px solid #7a7165; padding: 10px; font-size: 11px; color: #e4dfd7;
+    `;
+
+    const cfg = this.getStickerStyleConfig();
+    panel.innerHTML = `
+      <div style="margin-bottom:6px; color:#d79921;"><b>ДЕМО-СТИЛЬ ФОТО НА СТЕНЕ</b></div>
+      <div style="margin-bottom:8px;">
+        <label style="display:inline-block; padding:4px 8px; border:1px solid #d79921; color:#d79921; cursor:pointer; font-size:10px;">
+          + Выбрать тестовое фото с телефона
+          <input type="file" id="demoDirectPhotoInput" accept="image/*" multiple style="display:none;">
+        </label>
+      </div>
+      <label>Ч/Б (grayscale): <span id="val_grayscale">${cfg.grayscale}%</span></label>
+      <input type="range" id="rng_grayscale" min="0" max="100" value="${cfg.grayscale}" style="width:100%;">
+      <label>Контраст: <span id="val_contrast">${cfg.contrast}%</span></label>
+      <input type="range" id="rng_contrast" min="70" max="220" value="${cfg.contrast}" style="width:100%;">
+      <label>Яркость: <span id="val_brightness">${cfg.brightness}%</span></label>
+      <input type="range" id="rng_brightness" min="60" max="150" value="${cfg.brightness}" style="width:100%;">
+      <label>Бумага/оттенок (sepia): <span id="val_sepia">${cfg.sepia}%</span></label>
+      <input type="range" id="rng_sepia" min="0" max="100" value="${cfg.sepia}" style="width:100%;">
+      <label>Прозрачность: <span id="val_opacity">${cfg.opacity}%</span></label>
+      <input type="range" id="rng_opacity" min="50" max="100" value="${cfg.opacity}" style="width:100%;">
+      <label>Размер: <span id="val_size">${cfg.size}px</span></label>
+      <input type="range" id="rng_size" min="35" max="120" value="${cfg.size}" style="width:100%;">
+      <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;">
+        <button id="btnStickMoreNow" type="button" style="font-size:10px; padding:4px 6px;">Перемешать по стенам</button>
+        <button id="btnResetStickers" type="button" style="font-size:10px; padding:4px 6px;">Снять все</button>
+      </div>
+      <div id="stickerPresetReadout" style="margin-top:8px; padding:5px; background:#11100f; border:1px dashed #5c5449; font-size:10px; word-break:break-all; user-select:text; -webkit-user-select:text;"></div>
+    `;
+    document.body.appendChild(panel);
+
+    btn.addEventListener('click', () => {
+      panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+      this.stickPhotosImmediatelyForTest(window.mukhychWorld);
+    });
+
+    document.getElementById('demoDirectPhotoInput')?.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length || !window.mukhychMemory) return;
+      for (const f of files) {
+        await window.mukhychMemory.saveImageFile(f.name, f);
+      }
+      this.cachedStickerUrls = null;
+      await this.stickPhotosImmediatelyForTest(window.mukhychWorld);
+    });
+
+    const keys = ['grayscale', 'contrast', 'brightness', 'sepia', 'opacity', 'size'];
+    const updateReadout = (c) => {
+      const ro = document.getElementById('stickerPresetReadout');
+      if (ro) {
+        ro.textContent = `gs:${c.grayscale} ct:${c.contrast} br:${c.brightness} sp:${c.sepia} op:${c.opacity} sz:${c.size}`;
+      }
+    };
+    updateReadout(cfg);
+
+    keys.forEach(k => {
+      const inp = document.getElementById(`rng_${k}`);
+      if (!inp) return;
+      inp.addEventListener('input', () => {
+        const cur = this.getStickerStyleConfig();
+        cur[k] = Number(inp.value);
+        const lbl = document.getElementById(`val_${k}`);
+        if (lbl) lbl.textContent = k === 'size' ? `${cur[k]}px` : `${cur[k]}%`;
+        this.saveStickerStyleConfig(cur);
+        updateReadout(cur);
+        this.renderRoomObjects(true);
+      });
+    });
+
+    document.getElementById('btnStickMoreNow')?.addEventListener('click', async () => {
+      this.state.wallStickers = [];
+      await this.stickPhotosImmediatelyForTest(window.mukhychWorld);
+    });
+
+    document.getElementById('btnResetStickers')?.addEventListener('click', () => {
+      this.state.wallStickers = [];
+      this.saveRoomState();
+      this.renderRoomObjects(true);
+    });
+  },
+  getStickerTransform(sticker) {
+    const rot = sticker.rot || 0;
+    if (sticker.wall === 'left') {
+      return `perspective(260px) rotateY(36deg) skewY(-14deg) rotate(${rot}deg)`;
+    }
+    if (sticker.wall === 'right') {
+      return `perspective(260px) rotateY(-36deg) skewY(14deg) rotate(${rot}deg)`;
+    }
+    return `rotate(${rot}deg)`;
+  },
+
+  async renderRoomObjects(forceRebuildStickers = false) {
+    const roomLayer = document.getElementById('gameViewport');
     if (!roomLayer) return;
 
     let propsContainer = document.getElementById('bedroomPropsLayer');
@@ -583,28 +770,61 @@ const BedroomLocation = {
       sofaEl.remove();
     }
 
-    if (this.state.wallStickers.length > 0 && window.mukhychMemory) {
-      const savedImages = await window.mukhychMemory.getAllImages();
-      const imgMap = Object.fromEntries(savedImages.map(i => [i.fileName, i.url]));
+    let stickersLayer = document.getElementById('bedroomWallStickersLayer');
+    if (!stickersLayer) {
+      stickersLayer = document.createElement('div');
+      stickersLayer.id = 'bedroomWallStickersLayer';
+      stickersLayer.style.cssText = 'position:absolute; top:0; left:-25%; width:150%; height:100%; pointer-events:none; z-index:4;';
+      propsContainer.appendChild(stickersLayer);
+    }
 
-      this.state.wallStickers.forEach(sticker => {
-        const url = imgMap[sticker.fileName];
-        if (!url) return;
-        const imgEl = document.createElement('img');
-        imgEl.src = url;
-        imgEl.style.cssText = `
-          position: absolute;
-          left: ${sticker.x}%;
-          top: ${sticker.y}%;
-          width: 55px;
-          height: 55px;
-          object-fit: cover;
-          border: 2px solid #eee;
-          box-shadow: 0 2px 6px rgba(0,0,0,0.6);
-          transform: rotate(${sticker.rot}deg);
-        `;
-        propsContainer.appendChild(imgEl);
-      });
+    const camAngle = window.mukhychWorld?.cameraAngle || 0;
+    stickersLayer.style.display = isBack ? 'none' : 'block';
+    stickersLayer.style.transform = `translateX(${-camAngle * 0.25}%)`;
+
+    if (this.state.wallStickers.length > 0 && window.mukhychMemory) {
+      if (!this.cachedStickerUrls || forceRebuildStickers) {
+        const savedImages = await window.mukhychMemory.getAllImages();
+        this.cachedStickerUrls = Object.fromEntries(savedImages.map(i => [i.fileName, i.url]));
+      }
+
+      const st = this.getStickerStyleConfig();
+      const filterStr = `grayscale(${st.grayscale}%) contrast(${st.contrast}%) brightness(${st.brightness}%) sepia(${st.sepia}%)`;
+
+      const renderedCount = stickersLayer.querySelectorAll('img').length;
+      if (forceRebuildStickers || renderedCount !== this.state.wallStickers.length) {
+        stickersLayer.innerHTML = '';
+        this.state.wallStickers.forEach(sticker => {
+          const url = this.cachedStickerUrls[sticker.fileName];
+          if (!url) return;
+          const imgEl = document.createElement('img');
+          imgEl.src = url;
+          imgEl.style.cssText = `
+            position: absolute;
+            left: ${sticker.x}%;
+            top: ${sticker.y}%;
+            width: ${st.size}px;
+            height: auto;
+            max-height: ${Math.round(st.size * 1.25)}px;
+            object-fit: cover;
+            border: 2px solid rgba(235, 232, 224, 0.85);
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+            transform: ${this.getStickerTransform(sticker)};
+            filter: ${filterStr};
+            opacity: ${st.opacity / 100};
+          `;
+          stickersLayer.appendChild(imgEl);
+        });
+      } else {
+        stickersLayer.querySelectorAll('img').forEach(imgEl => {
+          imgEl.style.width = `${st.size}px`;
+          imgEl.style.maxHeight = `${Math.round(st.size * 1.25)}px`;
+          imgEl.style.filter = filterStr;
+          imgEl.style.opacity = `${st.opacity / 100}`;
+        });
+      }
+    } else if (stickersLayer.innerHTML !== '') {
+      stickersLayer.innerHTML = '';
     }
 
     const activeItemIds = this.state.items
