@@ -530,12 +530,12 @@ const BedroomLocation = {
 
   getStickerStyleConfig() {
     return JSON.parse(localStorage.getItem('mukhych_sticker_style_demo')) || {
-      grayscale: 85,
-      contrast: 135,
-      brightness: 105,
-      sepia: 25,
-      opacity: 92,
-      size: 64
+      pixelate: 38,
+      contrast: 155,
+      brightness: 112,
+      inkTint: 75,
+      opacity: 88,
+      size: 62
     };
   },
 
@@ -548,30 +548,52 @@ const BedroomLocation = {
     if (wallRoll < 0.25) {
       return {
         wall: 'left',
-        x: Math.floor(Math.random() * 10) + 7,
-        y: Math.floor(Math.random() * 26) + 22,
-        rot: Math.floor(Math.random() * 12) - 6
+        x: Math.floor(Math.random() * 8) + 4,
+        y: Math.floor(Math.random() * 24) + 18,
+        rot: Math.floor(Math.random() * 6) - 3
       };
     } else if (wallRoll < 0.50) {
       return {
         wall: 'right',
-        x: Math.floor(Math.random() * 10) + 82,
-        y: Math.floor(Math.random() * 26) + 22,
-        rot: Math.floor(Math.random() * 12) - 6
+        x: Math.floor(Math.random() * 7) + 84,
+        y: Math.floor(Math.random() * 24) + 18,
+        rot: Math.floor(Math.random() * 6) - 3
       };
     } else {
-      let x = Math.floor(Math.random() * 50) + 25;
-      let y = Math.floor(Math.random() * 34) + 14;
-      if (x < 39 && y < 36) {
-        x = Math.floor(Math.random() * 34) + 41;
+      let x = Math.floor(Math.random() * 48) + 25;
+      let y = Math.floor(Math.random() * 24) + 12;
+      if (x < 41 && y < 35) {
+        x = Math.floor(Math.random() * 31) + 42;
       }
       return {
         wall: 'center',
         x,
         y,
-        rot: Math.floor(Math.random() * 24) - 12
+        rot: Math.floor(Math.random() * 16) - 8
       };
     }
+  },
+
+  async pixelateImageUrl(url, targetWidth) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const w = Math.max(16, Math.round(targetWidth));
+        const ratio = img.height / img.width || 1.25;
+        const h = Math.max(16, Math.round(w * ratio));
+
+        const smallCanvas = document.createElement('canvas');
+        smallCanvas.width = w;
+        smallCanvas.height = h;
+        const sCtx = smallCanvas.getContext('2d');
+        sCtx.imageSmoothingEnabled = false;
+        sCtx.drawImage(img, 0, 0, w, h);
+
+        resolve(smallCanvas.toDataURL('image/png'));
+      };
+      img.onerror = () => resolve(url);
+      img.src = url;
+    });
   },
 
   async stickPhotosImmediatelyForTest(world) {
@@ -623,25 +645,19 @@ const BedroomLocation = {
 
     const cfg = this.getStickerStyleConfig();
     panel.innerHTML = `
-      <div style="margin-bottom:6px; color:#d79921;"><b>ДЕМО-СТИЛЬ ФОТО НА СТЕНЕ</b></div>
-      <div style="margin-bottom:8px;">
-        <label style="display:inline-block; padding:4px 8px; border:1px solid #d79921; color:#d79921; cursor:pointer; font-size:10px;">
-          + Выбрать тестовое фото с телефона
-          <input type="file" id="demoDirectPhotoInput" accept="image/*" multiple style="display:none;">
-        </label>
-      </div>
-      <label>Ч/Б (grayscale): <span id="val_grayscale">${cfg.grayscale}%</span></label>
-      <input type="range" id="rng_grayscale" min="0" max="100" value="${cfg.grayscale}" style="width:100%;">
-      <label>Контраст: <span id="val_contrast">${cfg.contrast}%</span></label>
-      <input type="range" id="rng_contrast" min="70" max="220" value="${cfg.contrast}" style="width:100%;">
-      <label>Яркость: <span id="val_brightness">${cfg.brightness}%</span></label>
-      <input type="range" id="rng_brightness" min="60" max="150" value="${cfg.brightness}" style="width:100%;">
-      <label>Бумага/оттенок (sepia): <span id="val_sepia">${cfg.sepia}%</span></label>
-      <input type="range" id="rng_sepia" min="0" max="100" value="${cfg.sepia}" style="width:100%;">
-      <label>Прозрачность: <span id="val_opacity">${cfg.opacity}%</span></label>
-      <input type="range" id="rng_opacity" min="50" max="100" value="${cfg.opacity}" style="width:100%;">
+      <div style="margin-bottom:6px; color:#d79921;"><b>СТИЛЬ ПОД ТЕТРАДНЫЙ ЛИСТ</b></div>
+      <label>Ухудшение качества (пиксели): <span id="val_pixelate">${cfg.pixelate}px</span></label>
+      <input type="range" id="rng_pixelate" min="16" max="140" value="${cfg.pixelate}" style="width:100%;">
+      <label>Контраст штриха: <span id="val_contrast">${cfg.contrast}%</span></label>
+      <input type="range" id="rng_contrast" min="80" max="240" value="${cfg.contrast}" style="width:100%;">
+      <label>Яркость бумаги: <span id="val_brightness">${cfg.brightness}%</span></label>
+      <input type="range" id="rng_brightness" min="70" max="150" value="${cfg.brightness}" style="width:100%;">
+      <label>Синева шариковой ручки: <span id="val_inkTint">${cfg.inkTint}%</span></label>
+      <input type="range" id="rng_inkTint" min="0" max="100" value="${cfg.inkTint}" style="width:100%;">
+      <label>Прозрачность на клетке: <span id="val_opacity">${cfg.opacity}%</span></label>
+      <input type="range" id="rng_opacity" min="40" max="100" value="${cfg.opacity}" style="width:100%;">
       <label>Размер: <span id="val_size">${cfg.size}px</span></label>
-      <input type="range" id="rng_size" min="35" max="120" value="${cfg.size}" style="width:100%;">
+      <input type="range" id="rng_size" min="35" max="115" value="${cfg.size}" style="width:100%;">
       <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;">
         <button id="btnStickMoreNow" type="button" style="font-size:10px; padding:4px 6px;">Перемешать по стенам</button>
         <button id="btnResetStickers" type="button" style="font-size:10px; padding:4px 6px;">Снять все</button>
@@ -655,21 +671,11 @@ const BedroomLocation = {
       this.stickPhotosImmediatelyForTest(window.mukhychWorld);
     });
 
-    document.getElementById('demoDirectPhotoInput')?.addEventListener('change', async (e) => {
-      const files = Array.from(e.target.files || []);
-      if (!files.length || !window.mukhychMemory) return;
-      for (const f of files) {
-        await window.mukhychMemory.saveImageFile(f.name, f);
-      }
-      this.cachedStickerUrls = null;
-      await this.stickPhotosImmediatelyForTest(window.mukhychWorld);
-    });
-
-    const keys = ['grayscale', 'contrast', 'brightness', 'sepia', 'opacity', 'size'];
+    const keys = ['pixelate', 'contrast', 'brightness', 'inkTint', 'opacity', 'size'];
     const updateReadout = (c) => {
       const ro = document.getElementById('stickerPresetReadout');
       if (ro) {
-        ro.textContent = `gs:${c.grayscale} ct:${c.contrast} br:${c.brightness} sp:${c.sepia} op:${c.opacity} sz:${c.size}`;
+        ro.textContent = `px:${c.pixelate} ct:${c.contrast} br:${c.brightness} ink:${c.inkTint} op:${c.opacity} sz:${c.size}`;
       }
     };
     updateReadout(cfg);
@@ -681,7 +687,7 @@ const BedroomLocation = {
         const cur = this.getStickerStyleConfig();
         cur[k] = Number(inp.value);
         const lbl = document.getElementById(`val_${k}`);
-        if (lbl) lbl.textContent = k === 'size' ? `${cur[k]}px` : `${cur[k]}%`;
+        if (lbl) lbl.textContent = (k === 'size' || k === 'pixelate') ? `${cur[k]}px` : `${cur[k]}%`;
         this.saveStickerStyleConfig(cur);
         updateReadout(cur);
         this.renderRoomObjects(true);
@@ -702,10 +708,10 @@ const BedroomLocation = {
   getStickerTransform(sticker) {
     const rot = sticker.rot || 0;
     if (sticker.wall === 'left') {
-      return `perspective(260px) rotateY(36deg) skewY(-14deg) rotate(${rot}deg)`;
+      return `skewY(-18deg) scaleX(0.72) rotate(${rot}deg)`;
     }
     if (sticker.wall === 'right') {
-      return `perspective(260px) rotateY(-36deg) skewY(14deg) rotate(${rot}deg)`;
+      return `skewY(18deg) scaleX(0.72) rotate(${rot}deg)`;
     }
     return `rotate(${rot}deg)`;
   },
@@ -789,16 +795,18 @@ const BedroomLocation = {
       }
 
       const st = this.getStickerStyleConfig();
-      const filterStr = `grayscale(${st.grayscale}%) contrast(${st.contrast}%) brightness(${st.brightness}%) sepia(${st.sepia}%)`;
+      const inkAmount = st.inkTint / 100;
+      const filterStr = `grayscale(100%) contrast(${st.contrast}%) brightness(${st.brightness}%) sepia(${Math.round(inkAmount * 90)}%) hue-rotate(${Math.round(inkAmount * 195)}deg) saturate(${Math.round(100 + inkAmount * 180)}%)`;
 
-      const renderedCount = stickersLayer.querySelectorAll('img').length;
-      if (forceRebuildStickers || renderedCount !== this.state.wallStickers.length) {
+      if (forceRebuildStickers || stickersLayer.querySelectorAll('img').length !== this.state.wallStickers.length) {
         stickersLayer.innerHTML = '';
-        this.state.wallStickers.forEach(sticker => {
-          const url = this.cachedStickerUrls[sticker.fileName];
-          if (!url) return;
+        for (const sticker of this.state.wallStickers) {
+          const rawUrl = this.cachedStickerUrls[sticker.fileName];
+          if (!rawUrl) continue;
+          const degradedUrl = await this.pixelateImageUrl(rawUrl, st.pixelate);
+
           const imgEl = document.createElement('img');
-          imgEl.src = url;
+          imgEl.src = degradedUrl;
           imgEl.style.cssText = `
             position: absolute;
             left: ${sticker.x}%;
@@ -807,21 +815,17 @@ const BedroomLocation = {
             height: auto;
             max-height: ${Math.round(st.size * 1.25)}px;
             object-fit: cover;
-            border: 2px solid rgba(235, 232, 224, 0.85);
-            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+            image-rendering: pixelated;
+            border: 1.5px solid #26235c;
+            border-radius: 1px 3px 2px 2px;
+            box-shadow: none;
+            mix-blend-mode: multiply;
             transform: ${this.getStickerTransform(sticker)};
             filter: ${filterStr};
             opacity: ${st.opacity / 100};
           `;
           stickersLayer.appendChild(imgEl);
-        });
-      } else {
-        stickersLayer.querySelectorAll('img').forEach(imgEl => {
-          imgEl.style.width = `${st.size}px`;
-          imgEl.style.maxHeight = `${Math.round(st.size * 1.25)}px`;
-          imgEl.style.filter = filterStr;
-          imgEl.style.opacity = `${st.opacity / 100}`;
-        });
+        }
       }
     } else if (stickersLayer.innerHTML !== '') {
       stickersLayer.innerHTML = '';
