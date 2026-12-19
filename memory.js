@@ -1,4 +1,4 @@
-// memory.js — Долговременная память Мухыча на базе IndexedDB (заметки + история правок + музыка + фото)
+// memory.js — Долговременная память Мухыча на базе IndexedDB (заметки + история правок + музыка)
 
 class MukhychMemory {
   constructor() {
@@ -20,9 +20,6 @@ class MukhychMemory {
         }
         if (!db.objectStoreNames.contains('audio')) {
           db.createObjectStore('audio', { keyPath: 'name' });
-        }
-        if (!db.objectStoreNames.contains('images')) {
-          db.createObjectStore('images', { keyPath: 'fileName' });
         }
         if (!db.objectStoreNames.contains('note_edits')) {
           db.createObjectStore('note_edits', { keyPath: 'id', autoIncrement: true });
@@ -148,39 +145,12 @@ class MukhychMemory {
     });
   }
 
-  async saveImageFile(fileName, fileBlob) {
-    await this.init();
-    return new Promise((resolve, reject) => {
-      const tx = this.db.transaction('images', 'readwrite');
-      tx.objectStore('images').put({ fileName, blob: fileBlob });
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => reject(tx.error);
-    });
-  }
-
-  async getAllImages() {
-    await this.init();
-    return new Promise((resolve, reject) => {
-      const tx = this.db.transaction('images', 'readonly');
-      const req = tx.objectStore('images').getAll();
-      req.onsuccess = () => {
-        const items = req.result || [];
-        resolve(items.map(item => ({
-          fileName: item.fileName,
-          url: URL.createObjectURL(item.blob)
-        })));
-      };
-      req.onerror = () => reject(req.error);
-    });
-  }
-
   async clearAllMemory() {
     await this.init();
     return new Promise((resolve, reject) => {
-      const tx = this.db.transaction(['notes', 'audio', 'images', 'note_edits'], 'readwrite');
+      const tx = this.db.transaction(['notes', 'audio', 'note_edits'], 'readwrite');
       tx.objectStore('notes').clear();
       tx.objectStore('audio').clear();
-      tx.objectStore('images').clear();
       tx.objectStore('note_edits').clear();
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => reject(tx.error);

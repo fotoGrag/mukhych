@@ -169,7 +169,6 @@ document.getElementById('fileInput').addEventListener('change', async (event) =>
   const allFiles = Array.from(event.target.files);
   const mdFiles = allFiles.filter(f => f.name.toLowerCase().endsWith('.md'));
   const audioFiles = allFiles.filter(f => /\.(mp3|m4a|wav|ogg|flac|aac)$/i.test(f.name));
-  const imageFiles = allFiles.filter(f => /\.(jpg|jpeg|png|webp|gif|heic)$/i.test(f.name));
 
   const periodStart = new Date(periodInput.value).getTime();
   const canReadPast = window.mukhychBrain.state.canReadPastPeriods;
@@ -196,18 +195,12 @@ document.getElementById('fileInput').addEventListener('change', async (event) =>
     await window.mukhychMemory.saveAudioFile(cleanName, file);
   }
 
-  for (const file of imageFiles) {
-    if (!canReadPast && file.lastModified < periodStart) continue;
-    await window.mukhychMemory.saveImageFile(file.name, file);
-  }
-
   await analyzeFromMemory(blockedNotes);
 });
 
 async function analyzeFromMemory(blockedNotes = []) {
   const savedNotes = await window.mukhychMemory.getAllNotes();
   const savedAudio = await window.mukhychMemory.getAllAudio();
-  const savedImages = await window.mukhychMemory.getAllImages();
 
   const cameraStats = {};
   const ratingStats = {};
@@ -276,7 +269,6 @@ async function analyzeFromMemory(blockedNotes = []) {
       cameras: [...new Set(noteCameras)],
       ratings: noteRatings,
       otherTags,
-      attachedImages,
       neyazaCount,
       quotes: cleanQuotes
     };
@@ -364,7 +356,7 @@ async function analyzeFromMemory(blockedNotes = []) {
   }
 
   renderBrainPanel();
-  renderResults({ parsedNotes, blockedNotes, cameraStats, ratingStats, validTriggerWords, savedAudio, savedImages, chosenCam, chosenWord, chosenSongName });
+  renderResults({ parsedNotes, blockedNotes, cameraStats, ratingStats, validTriggerWords, savedAudio, chosenCam, chosenWord, chosenSongName });
 }
 
 function renderResults(data) {
@@ -372,7 +364,7 @@ function renderResults(data) {
   out.innerHTML = `
     <div class="card brain-card">
       <strong>В ПАМЯТИ ПЕРИОДА (сохранено в телефоне):</strong><br>
-      • Заметок: <b>${data.parsedNotes.length}</b> | Треков: <b>${data.savedAudio.length}</b> | Фотографий: <b>${data.savedImages.length}</b><br>
+      • Заметок: <b>${data.parsedNotes.length}</b> | Треков: <b>${data.savedAudio.length}</b><br>
       • Камера: <b>${data.chosenCam || 'нет'}</b> | Слово: <b>${data.chosenWord || 'нет'}</b>
     </div>
     <div class="card">
@@ -386,7 +378,7 @@ function renderResults(data) {
     <div class="card">
       <strong>Заметки в памяти периода:</strong>
       <ul>
-        ${data.parsedNotes.map(n => `<li><b>${n.name}</b> [${n.date}] — Камеры: ${n.cameras.join(', ') || 'нет'} | Фото: ${n.attachedImages.length} шт.</li>`).join('')}
+${data.parsedNotes.map(n => `<li><b>${n.name}</b> [${n.date}] — Камеры: ${n.cameras.join(', ') || 'нет'} </li>`).join('')}
       </ul>
     </div>
   `;
@@ -465,7 +457,7 @@ const GitHubVaultSync = {
       });
 
       if (showDebug && mdBlobs.length === 0) {
-        alert(`Связь с ${owner}/${repo} есть, но заметок не найдено (всего файлов: ${treeData.tree.length}).`);
+        alert(`Связь с ${owner}/${repo} есть, но заметок не найдено.`);
         return;
       }
 
@@ -490,39 +482,12 @@ const GitHubVaultSync = {
         loadedCount++;
       }
 
-      const imgBlobs = treeData.tree.filter(item => {
-        if (item.type !== 'blob') return false;
-        const baseName = item.path.split('/').pop();
-        return /^IMG_/i.test(baseName) || /\.(jpg|jpeg|png|webp|gif|heic)$/i.test(baseName);
-      });
-
-      if (imgBlobs.length > 0) {
-        for (const item of imgBlobs) {
-          const fileName = item.path.split('/').pop();
-          if (savedHashes[item.path] === item.sha) continue;
-
-          const rawRes = await fetch(`${apiBase}/contents/${encodeURIComponent(item.path)}`, {
-            headers: { ...headers, 'Accept': 'application/vnd.github.raw' }
-          });
-          if (!rawRes.ok) continue;
-          const fileBlob = await rawRes.blob();
-
-          await window.mukhychMemory.saveImageFile(fileName, fileBlob);
-          savedHashes[item.path] = item.sha;
-          hasUpdates = true;
-        }
-      }
-
       if (hasUpdates) {
         localStorage.setItem('mukhych_gh_hashes', JSON.stringify(savedHashes));
         await analyzeFromMemory([]);
-        if (typeof BedroomLocation !== 'undefined' && BedroomLocation.stickPhotosImmediatelyForTest) {
-          BedroomLocation.cachedStickerUrls = null;
-          await BedroomLocation.stickPhotosImmediatelyForTest(window.mukhychWorld);
-        }
-        if (showDebug) alert(`Успешно обновлено! Новых заметок: ${loadedCount}, фото в базе: ${imgBlobs.length}`);
+        if (showDebug) alert(`Успешно обновлено! Новых заметок: ${loadedCount}`);
       } else if (showDebug) {
-        alert(`Новых изменений нет (заметок: ${mdBlobs.length}, фото: ${imgBlobs.length} уже в памяти).`);
+        alert(`Новых изменений нет (все ${mdBlobs.length} заметок уже в памяти).`);
       }
     } catch (err) {
       alert(`Ошибка при обработке заметок: ${err.message}`);
