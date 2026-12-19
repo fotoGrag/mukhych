@@ -385,7 +385,6 @@ ${data.parsedNotes.map(n => `<li><b>${n.name}</b> [${n.date}] — Камеры: 
 }
 
 renderBrainPanel();
-analyzeFromMemory([]);
 // === АВТОМАТИЧЕСКАЯ ФОНОВАЯ СИНХРОНИЗАЦИЯ С ПРИВАТНЫМ GITHUB ===
 
 const GitHubVaultSync = {
@@ -461,26 +460,33 @@ const GitHubVaultSync = {
         return;
       }
 
-      for (const item of mdBlobs) {
-        const fileName = item.path.split('/').pop();
-        if (savedHashes[item.path] === item.sha) continue;
+      const newItems = mdBlobs.filter(item => savedHashes[item.path] !== item.sha);
+      const BATCH_SIZE = 8;
 
-        const blobRes = await fetch(item.url, { headers });
-        if (!blobRes.ok) continue;
-        const blobData = await blobRes.json();
-        const text = this.decodeBase64UTF8(blobData.content);
+      for (let i = 0; i < newItems.length; i += BATCH_SIZE) {
+        const batch = newItems.slice(i, i + BATCH_SIZE);
+        await Promise.all(batch.map(async (item) => {
+          try {
+            const fileName = item.path.split('/').pop();
+            const blobRes = await fetch(item.url, { headers });
+            if (!blobRes.ok) return;
+            const blobData = await blobRes.json();
+            const text = this.decodeBase64UTF8(blobData.content);
 
-        await window.mukhychMemory.saveNote({
-          name: fileName,
-          lastModified: Date.now(),
-          date: new Date().toLocaleString('ru-RU'),
-          text: text
-        });
+            await window.mukhychMemory.saveNote({
+              name: fileName,
+              lastModified: Date.now(),
+              date: new Date().toLocaleString('ru-RU'),
+              text: text
+            });
 
-        savedHashes[item.path] = item.sha;
-        hasUpdates = true;
-        loadedCount++;
+            savedHashes[item.path] = item.sha;
+            hasUpdates = true;
+            loadedCount++;
+          } catch (_) {}
+        }));
       }
+
 
       if (hasUpdates) {
         localStorage.setItem('mukhych_gh_hashes', JSON.stringify(savedHashes));
@@ -542,7 +548,7 @@ if (!GitHubVaultSync.getConfig().token && !isGhDeclined) {
 }
 
 
-GitHubVaultSync.syncNow(false);
+setTimeout(() => GitHubVaultSync.syncNow(false), 3000);
 setInterval(() => GitHubVaultSync.syncNow(false), 3 * 60 * 1000);
 
 // === АВТООЧИСТКА ТЕХНИЧЕСКОГО МУСОРА ИЗ УЖЕ СОХРАНЁННЫХ ЧЕРТ И ГРУПП ===
@@ -600,7 +606,7 @@ setInterval(() => GitHubVaultSync.syncNow(false), 3 * 60 * 1000);
   }
 
   // 3. Сразу пересчитываем слова на основе очищенных заметок
-  analyzeFromMemory([]);
+  setTimeout(() => analyzeFromMemory([]), 400);
 })();
 
 
