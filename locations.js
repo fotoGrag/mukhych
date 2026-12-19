@@ -41,6 +41,7 @@ class MukhychWorld {
         ]
       },
       sitting: {
+        squat: ['assets/emotions/sit/squat.png'],
         cute: ['assets/emotions/sit/sit_cute_1.png']
       }
     };
@@ -60,7 +61,7 @@ class MukhychWorld {
 
     this.loadedAssets = {};
     this.imageCache = {}; // Держим декодированные картинки в RAM, чтобы iOS Safari не моргал
-    this.preloadAllSprites();
+    setTimeout(() => this.preloadAllSprites(), 2000);
     this.initControls();
     this.startLoop();
   }
@@ -199,6 +200,7 @@ class MukhychWorld {
   }
   turnCamera(delta) {
     if (!this.currentRoom) return;
+    if (this.cameraLocked) return;
 
     const bgEl = document.getElementById('roomWorldLayer');
     const backEl = document.getElementById('behindBackLayer');
@@ -271,19 +273,20 @@ class MukhychWorld {
      this.currentRoom.pickCustomWalkTarget(this);
    }
 
-   const side = window.mukhychBrain
-     ? window.mukhychBrain.pickApproachSide(this.mukhych.x)
-     : (Math.random() < 0.5 ? 'left' : 'right');
+      const side = window.mukhychBrain
+        ? window.mukhychBrain.pickApproachSide(this.mukhych.x)
+        : (Math.random() < 0.5 ? 'left' : 'right');
 
-   this.mukhych.targetX = side === 'left'
-     ? Math.floor(Math.random() * 13) + 12
-     : Math.floor(Math.random() * 13) + 75;
-   this.mukhych.targetY = 125;
-   return;
+      this.mukhych.switchSide = side;
+      this.mukhych.targetX = side === 'left' ? -14 : 114;
+      this.mukhych.targetY = 128;
+      return;
  }
 
 
     this.mukhych.switchingZone = false;
+    this.mukhych.pathBlockCount = 0;
+    this.mukhych.maxBlockAttempts = null;
     const isBackZone = this.mukhych.zone === 'back';
 
     const bounds = (isBackZone && this.currentRoom.backWalkBounds)
@@ -422,6 +425,13 @@ class MukhychWorld {
   isEmotionLocked() {
     return Date.now() < (this.mukhych.emotionHoldUntil || 0);
   }
+  isZoneExitBlockedByCamera(side) {
+    if (this.isLookingBack || this.mukhych.zone === 'back') return false;
+    const depthFactor = Math.max(0, Math.min(1.3, this.mukhych.y / 100));
+    const perspectiveX = 50 + (this.mukhych.x - 50) * (0.55 + 0.45 * depthFactor);
+    const screenX = perspectiveX - this.cameraAngle * 0.375;
+    return (side === 'left' && screenX > -6) || (side === 'right' && screenX < 106);
+  }
 
   startLoop() {
     let idleTick = 0;
@@ -462,10 +472,20 @@ class MukhychWorld {
 
         if (dist < 1.2) {
           if (this.mukhych.switchingZone) {
+            const side = this.mukhych.switchSide || (this.mukhych.x < 50 ? 'left' : 'right');
+            if (this.isZoneExitBlockedByCamera(side) && window.mukhychStory) {
+              window.mukhychStory.handleBlockedPath(this, side);
+              this.renderSprite();
+              return;
+            }
+
             this.mukhych.switchingZone = false;
+            this.mukhych.switchSide = null;
             this.mukhych.onSurface = false;
             this.mukhych.zone = this.mukhych.zone === 'front' ? 'back' : 'front';
-            this.mukhych.y = 125;
+            this.mukhych.x = side === 'left' ? 92 : 8;
+            this.mukhych.y = 118;
+
             const nextBounds = this.mukhych.zone === 'back'
               ? (this.currentRoom.backWalkBounds || { minX: 25, maxX: 75, minY: 10, maxY: 85 })
               : (this.currentRoom.walkBounds || { minX: 18, maxX: 82, minY: 0, maxY: 95 });
@@ -540,7 +560,7 @@ class MukhychWorld {
         }
             } else {
         idleTick++;
-        if (!this.mukhych.isTurning && !this.isEmotionLocked() && Math.random() < 0.004) {
+        if (this.mukhych.state === 'idle' && !this.mukhych.isTurning && !this.isEmotionLocked() && Math.random() < 0.004) {
           const dirs = ['side', 'back'];
           const randomDir = dirs[Math.floor(Math.random() * dirs.length)];
           this.changeDirection(randomDir);
@@ -623,6 +643,7 @@ class MukhychWorld {
     const dir = this.mukhych.direction;
 
         if (this.mukhych.state === 'sitting') {
+      this.mukhych.direction = 'front';
       const sitType = this.mukhych.sitStyle || 'cute';
       frames = this.mukhychSprites.sitting[sitType] || this.mukhychSprites.sitting.cute;
     } else if (this.mukhych.isTurning) {

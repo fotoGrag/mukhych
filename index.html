@@ -83,18 +83,13 @@
         'story.js'
       ];
 
-      // Грузим скрипты строго по порядку без блокировки на fetch
-      (async function loadSequentially() {
-        for (const src of scripts) {
-          await new Promise((resolve) => {
-            const s = document.createElement('script');
-            s.src = `${src}?v=${versionTag}`;
-            s.onload = resolve;
-            s.onerror = resolve;
-            document.body.appendChild(s);
-          });
-        }
-      })();
+      // Грузим все скрипты ПАРАЛЛЕЛЬНО, но браузер выполнит их строго по порядку (async = false)
+      scripts.forEach((src) => {
+        const s = document.createElement('script');
+        s.src = `${src}?v=${versionTag}`;
+        s.async = false;
+        document.body.appendChild(s);
+      });
 
       // 2. Параллельно НА ФОНЕ проверяем новый коммит на GitHub (с таймаутом 3 секунды)
       const controller = new AbortController();

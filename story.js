@@ -109,6 +109,146 @@ class MukhychStory {
   playWakeUpSingingScene() {
     this.say('*тихо мурлычет себе под нос знакомую мелодию...*', 5000);
   }
+  // Реакция на перекрытие прохода игроком (диапазон 1-3 попытки по отношению + учёт апатии)
+  handleBlockedPath(world, side) {
+    world.mukhych.pathBlockCount = (world.mukhych.pathBlockCount || 0) + 1;
+    const attempts = world.mukhych.pathBlockCount;
+    const b = window.mukhychBrain?.state;
+    const rel = b?.relationship || 'friendly';
+    const mood = b?.mood || 'neutral';
+
+    // При первой попытке загадываем порог терпения от 1 до 3 в зависимости от отношения
+    if (!world.mukhych.maxBlockAttempts) {
+      const roll = Math.random();
+      if (rel === 'enemy') {
+        world.mukhych.maxBlockAttempts = roll < 0.75 ? 1 : (roll < 0.95 ? 2 : 3);
+      } else if (rel === 'obsession') {
+        world.mukhych.maxBlockAttempts = roll < 0.50 ? 1 : (roll < 0.85 ? 2 : 3);
+      } else if (rel === 'friendly') {
+        world.mukhych.maxBlockAttempts = roll < 0.15 ? 1 : (roll < 0.60 ? 2 : 3);
+      } else {
+        // in_love — самый терпеливый
+        world.mukhych.maxBlockAttempts = roll < 0.05 ? 1 : (roll < 0.30 ? 2 : 3);
+      }
+    }
+
+    const maxAttempts = world.mukhych.maxBlockAttempts;
+
+    world.mukhych.state = 'idle';
+    world.mukhych.direction = 'front';
+    world.mukhych.emotionHoldUntil = Date.now() + 5200;
+
+    // Обязательная цепочка поз: сначала наклон головы (tilt), потом подставляет руку (tiltHand)
+    world.setEmotion('tilt', 2300);
+    setTimeout(() => {
+      if (world.mukhych.direction === 'front') {
+        world.setEmotion('tiltHand', 2600);
+      }
+    }, 2200);
+
+    // Достигнут предел терпения (от 1 до 3) -> сдвигает экран или отступает
+    if (attempts >= maxAttempts) {
+      // Влюблённый базово не трогает экран игрока — просто отступает на 2 минуты
+      if (rel === 'in_love' && Math.random() < 0.85) {
+        this.say('[ЗАГЛУШКА: Мухыч не решается тронуть экран и отступает]', 3500);
+        setTimeout(() => {
+          world.setEmotion(null, 0);
+          world.mukhych.emotionHoldUntil = 0;
+          world.mukhych.pathBlockCount = 0;
+          world.mukhych.maxBlockAttempts = null;
+          world.mukhych.switchingZone = false;
+          world.mukhych.switchSide = null;
+          world.mukhych.zoneSwitchCooldownUntil = Date.now() + 2 * 60 * 1000;
+          world.pickNewWalkTarget();
+        }, 4800);
+        return;
+      }
+
+      world.cameraLocked = true;
+      const isApathy = mood === 'apathy';
+
+      if (isApathy) {
+        this.say('[ЗАГЛУШКА: в апатии вяло и без сил отодвигает край экрана]', 4000);
+      } else {
+        const stubByRel = {
+          enemy: '[ЗАГЛУШКА: Мухыч резко вырывает и отшвыривает экран в сторону]',
+          friendly: '[ЗАГЛУШКА: Мухыч легонько пихает экран в сторону, чтобы пройти]',
+          in_love: '[ЗАГЛУШКА: Мухыч минимально и бережно сдвигает край экрана]',
+          obsession: '[ЗАГЛУШКА: Мухыч принудительно поворачивает экран]'
+        };
+        this.say(stubByRel[rel] || '[ЗАГЛУШКА: Мухыч сдвигает экран, чтобы пройти]', 4000);
+      }
+
+      // В апатии сил нет — даже враг не отшвыривает резко, а едва сдвигает на минимальный проход
+      const transitionByRel = {
+        enemy: 'transform 0.12s cubic-bezier(0.1, 0.9, 0.2, 1)',
+        friendly: 'transform 0.55s cubic-bezier(0.34, 1.45, 0.64, 1)',
+        in_love: 'transform 0.75s ease-out',
+        obsession: 'transform 0.28s ease-in-out'
+      };
+      const angleByRel = {
+        enemy: 96,
+        obsession: 78,
+        friendly: 62,
+        in_love: 48
+      };
+
+      const finalTransition = isApathy ? 'transform 0.9s ease-out' : (transitionByRel[rel] || 'transform 0.45s ease');
+      const absAngle = isApathy ? 48 : (angleByRel[rel] ?? 62);
+      const neededAngle = side === 'left' ? absAngle : -absAngle;
+
+      setTimeout(() => {
+        const bgEl = document.getElementById('roomWorldLayer');
+        world.cameraAngle = neededAngle;
+        if (bgEl) {
+          bgEl.style.transition = finalTransition;
+          bgEl.style.transform = `translateX(${-world.cameraAngle * 0.25}%)`;
+          setTimeout(() => { bgEl.style.transition = 'none'; }, 950);
+        }
+        if (typeof world.currentRoom?.renderRoomObjects === 'function') {
+          world.currentRoom.renderRoomObjects();
+        }
+        world.renderSprite();
+      }, 2600);
+
+      setTimeout(() => {
+        world.setEmotion(null, 0);
+        world.mukhych.emotionHoldUntil = 0;
+        world.mukhych.pathBlockCount = 0;
+        world.mukhych.maxBlockAttempts = null;
+        world.mukhych.state = 'walking';
+        world.mukhych.switchingZone = true;
+        world.mukhych.targetX = side === 'left' ? -14 : 114;
+        world.mukhych.targetY = 128;
+
+        setTimeout(() => { world.cameraLocked = false; }, 1500);
+      }, 4800);
+      return;
+    }
+
+    // Попытки до предела терпения: наклон головы -> рука, затем обход с другой стороны или пауза 2 мин
+    this.say(`[ЗАГЛУШКА: проход перекрыт (${attempts}/${maxAttempts}) — наклон головы -> рука]`, 4200);
+    setTimeout(() => {
+      world.setEmotion(null, 0);
+      world.mukhych.emotionHoldUntil = 0;
+
+      if (Math.random() < 0.40) {
+        world.mukhych.switchingZone = false;
+        world.mukhych.switchSide = null;
+        world.mukhych.pathBlockCount = 0;
+        world.mukhych.maxBlockAttempts = null;
+        world.mukhych.zoneSwitchCooldownUntil = Date.now() + 2 * 60 * 1000;
+        world.pickNewWalkTarget();
+      } else {
+        const oppositeSide = side === 'left' ? 'right' : 'left';
+        world.mukhych.switchSide = oppositeSide;
+        world.mukhych.switchingZone = true;
+        world.mukhych.state = 'walking';
+        world.mukhych.targetX = oppositeSide === 'left' ? -14 : 114;
+        world.mukhych.targetY = 128;
+      }
+    }, 4800);
+  }
 
   startStoryLoop() {
     setInterval(() => {
