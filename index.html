@@ -31,11 +31,11 @@
 
     <!-- Кнопки поворота взгляда -->
     <button class="look-btn left" onclick="window.mukhychWorld.turnCamera(-35, true)">◀ ВЛЕВО</button>
-    <button class="look-btn right" onclick="window.mukhychWorld.turnCamera(35, true)">ВПРАВО ▶</button>
-
-    <!-- Субтитры / реакции Мухыча -->
-    <div id="gameSubtitle"></div>
+    <button class="look-btn right" onclick="window.mukhychWorld.turnCamera(35, true)">ВПРАВО ▶</button> 
   </div>
+
+  <!-- Субтитры / реакции Мухыча (поверх всех слоёв комнаты) -->
+  <div id="gameSubtitle"></div>
 
   <!-- СКРЫТАЯ ТЕХНИЧЕСКАЯ ВКЛАДКА (вся старая логика сохранена!) -->
   <div id="techPanel">
@@ -74,13 +74,15 @@
 
       const scripts = [
         'memory.js',
+        'time.js',
         'brain.js',
         'character_st/names_db.js',
         'character_st/character.js',
         'locations.js',
         'rooms/bedroom.js',
         'parser.js',
-        'story.js'
+        'story.js',
+        // 'dev_console.js'
       ];
 
       // Грузим все скрипты ПАРАЛЛЕЛЬНО, но браузер выполнит их строго по порядку (async = false)
@@ -91,7 +93,7 @@
         document.body.appendChild(s);
       });
 
-      // 2. Параллельно НА ФОНЕ проверяем новый коммит на GitHub (с таймаутом 3 секунды)
+      // 2. Тихо проверяем новый коммит на фоне (не снося кэш картинок assets/ и без двойной перезагрузки)
       const controller = new AbortController();
       setTimeout(() => controller.abort(), 3000);
 
@@ -101,23 +103,15 @@
         signal: controller.signal
       })
         .then(res => res.ok ? res.json() : null)
-        .then(async (data) => {
+        .then((data) => {
           if (data && data.sha) {
             const freshSha = data.sha.slice(0, 8);
             if (freshSha !== versionTag) {
               localStorage.setItem('mukhych_last_commit_sha', freshSha);
-              // Сбрасываем старый кэш Service Worker на фоне и мягко перезагружаем свежую сборку
-              if ('caches' in window) {
-                const keys = await caches.keys();
-                await Promise.all(keys.map(k => caches.delete(k)));
-              }
-              location.reload();
             }
           }
         })
-        .catch(() => {
-          // Нет сети или таймаут 3 сек — спокойно продолжаем работать оффлайн
-        });
+        .catch(() => {});
     })();
 
     if ('serviceWorker' in navigator) {

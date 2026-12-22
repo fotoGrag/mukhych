@@ -4,7 +4,7 @@ class MukhychWorld {
     this.currentRoom = null;
     this.cameraAngle = 0;
     this.isLookingBack = false;
-            this.mukhychSprites = {
+    this.mukhychSprites = {
       idle: {
         front: ['assets/neutral/idle/idle_front.png'],
         side: ['assets/neutral/idle/idle_side.png'],
@@ -41,11 +41,21 @@ class MukhychWorld {
         ]
       },
       sitting: {
-        squat: ['assets/emotions/sit/squat.png'],
+        squat: ['assets/neutral/sit/squat.png'],
         cute: ['assets/emotions/sit/sit_cute_1.png']
+      },
+      lying: {
+        stomachIdle: 'assets/emotions/lie/lie_stomach_idle.png',
+        stomachLeg1: 'assets/emotions/lie/lie_stomach_leg_1.png',
+        stomachLeg2: 'assets/emotions/lie/lie_stomach_leg_2.png'
       }
     };
 
+    // Запас под вынос ступни при шаге, чтобы нога не залезала на текстуру мебели
+    this.footPadding = {
+      x: 4.5,
+      y: 3.5
+    };
 
     this.mukhych = {
       x: 50,
@@ -56,11 +66,19 @@ class MukhychWorld {
       direction: 'front',
       state: 'idle',
       animFrame: 0,
-      onSurface: false
+      onSurface: false,
+      surfaceId: null,
+      surfaceLocalX: 0,
+      surfaceLocalY: 0,
+      lieFrame: 'stomachIdle',
+      liePace: 0.25,
+      lieNextSwitchAt: 0,
+      lieLastLeg: 'stomachLeg2',
+      lieUntil: 0
     };
 
     this.loadedAssets = {};
-    this.imageCache = {}; // Держим декодированные картинки в RAM, чтобы iOS Safari не моргал
+    this.imageCache = {};
     setTimeout(() => this.preloadAllSprites(), 2000);
     this.initControls();
     this.startLoop();
@@ -124,18 +142,25 @@ class MukhychWorld {
       room.onEnter(this, window.mukhychBrain?.state);
     }
 
+    this.resolveOverlaps();
     this.renderSprite();
   }
 
-   preloadAllSprites() {
+  preloadAllSprites() {
     const allPaths = [
       ...Object.values(this.mukhychSprites.idle).flat(),
       ...Object.values(this.mukhychSprites.emotions),
       ...Object.values(this.mukhychSprites.walk).flat(),
       ...Object.values(this.mukhychSprites.sitting).flat(),
+      ...Object.values(this.mukhychSprites.lying),
       'assets/bedroom/BG/room_bg.png',
       'assets/bedroom/BG/room_back.png',
-      'assets/bedroom/base%20Furniture/sofa.png'
+      'assets/bedroom/base%20Furniture/sofa.png',
+      'assets/bedroom/base%20Furniture/curtains_open.png',
+      'assets/bedroom/base%20Furniture/curtains_half.png',
+      'assets/bedroom/base%20Furniture/curtains_closed.png',
+      'assets/bedroom/base%20Furniture/lighton.png',
+      'assets/bedroom/base%20Furniture/lightoff.png'
     ];
     allPaths.forEach(path => this.checkAsset(path));
   }
@@ -198,6 +223,7 @@ class MukhychWorld {
       }
     });
   }
+
   turnCamera(delta) {
     if (!this.currentRoom) return;
     if (this.cameraLocked) return;
@@ -211,9 +237,7 @@ class MukhychWorld {
       this.cameraAngle = delta > 0 ? -70 : 70;
       if (backEl) backEl.style.display = 'none';
       if (backBg) backBg.style.display = 'none';
-      if (bgEl) {
-        bgEl.style.display = 'block';
-      }
+      if (bgEl) bgEl.style.display = 'block';
     } else {
       this.cameraAngle += delta;
 
@@ -221,9 +245,7 @@ class MukhychWorld {
         this.isLookingBack = true;
         if (backEl) backEl.style.display = 'none';
         if (bgEl) bgEl.style.display = 'none';
-        if (backBg) {
-          backBg.style.display = 'block';
-        }
+        if (backBg) backBg.style.display = 'block';
 
         if (typeof this.currentRoom.renderRoomObjects === 'function') {
           this.currentRoom.renderRoomObjects();
@@ -243,6 +265,11 @@ class MukhychWorld {
   }
 
   showSubtitle(text) {
+    if (!text) return;
+    if (text.startsWith('[ЗАГЛУШКА:')) {
+      console.debug(text);
+      return;
+    }
     const sub = document.getElementById('gameSubtitle');
     if (sub) {
       sub.textContent = text;
@@ -252,26 +279,332 @@ class MukhychWorld {
     }
   }
 
-    pickNewWalkTarget() {
+  // === УНИВЕРСАЛЬНАЯ СИСТЕМА КОЛЛИЗИЙ И ПОВЕРХНОСТЕЙ ВСЕЙ МЕБЕЛИ ===
+
+  getActiveFurnitureColliders(zone) {
+    if (!this.currentRoom || typeof this.currentRoom.getFurnitureColliders !== 'function') {
+      return [];
+    }
+    return this.currentRoom.getFurnitureColliders(zone) || [];
+  }
+
+  isFloorPointBlocked(x, y, zone, usePadding = true) {
+    const padX = usePadding ? this.footPadding.x : 0;
+    const padY = usePadding ? this.footPadding.y : 0;
+    const colliders = this.getActiveFurnitureColliders(zone);
+
+    for (const item of colliders) {
+      const b = item.solid;
+      if (!b) continue;
+      if (
+        x >= (b.minX - padX) &&
+        x <= (b.maxX + padX) &&
+        y >= (b.minY - padY) &&
+        y <= (b.maxY + padY)
+      ) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  isStepBlocked(x1, y1, x2, y2, zone) {
+    const steps = 4;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const px = x1 + (x2 - x1) * t;
+      const py = y1 + (y2 - y1) * t;
+      const hit = this.isFloorPointBlocked(px, py, zone, true);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  // Проверка, подходит ли мебель по ширине для лежания (1.0 = полный рост; на будущее <= 0.5 для позы до таза)
+  canLieOnSurface(surfObj) {
+    if (!surfObj || !surfObj.surface) return false;
+    const widthRatio = surfObj.surface.widthInBodyLengths ?? 0;
+    return widthRatio >= 1.0;
+  }
+
+  // Режим ритма ног по текущему настроению
+  getLyingMoodProfile() {
+    const mood = window.mukhychBrain?.state?.mood || 'neutral';
+    const score = window.mukhychCharacter?.state?.moodScore ?? 5;
+
+    if (mood === 'apathy' || score < 4) {
+      return {
+        mode: 'low',
+        startChance: 0.18,
+        paceStep: 0.22,
+        targetMin: 0.0,
+        targetMax: 0.25,
+        idleRange: [6.0, 11.0],
+        legRange: [3.5, 6.0],
+        maxDurationMs: null
+      };
+    }
+
+    if (score >= 9) {
+      return {
+        mode: 'peak',
+        startChance: 0.85,
+        paceStep: 0.45,
+        targetMin: 0.65,
+        targetMax: 1.0,
+        idleRange: [0.9, 2.6],
+        legRange: [0.9, 2.4],
+        maxDurationMs: (18 + Math.random() * 14) * 1000
+      };
+    }
+
+    return {
+      mode: 'normal',
+      startChance: 0.72,
+      paceStep: 0.36,
+      targetMin: 0.35,
+      targetMax: 0.9,
+      idleRange: [1.3, 5.2],
+      legRange: [1.2, 3.6],
+      maxDurationMs: null
+    };
+  }
+
+  // Запуск позы лежания на животе
+  startLying(durationMs) {
+    const now = Date.now();
+    const profile = this.getLyingMoodProfile();
+    const finalDuration = profile.maxDurationMs
+      ? Math.min(durationMs, profile.maxDurationMs)
+      : durationMs;
+
+    this.mukhych.state = 'lying';
+    this.mukhych.lieFrame = 'stomachIdle';
+    this.mukhych.liePace = profile.targetMin + Math.random() * (profile.targetMax - profile.targetMin) * 0.5;
+    this.mukhych.lieLastLeg = Math.random() < 0.5 ? 'stomachLeg1' : 'stomachLeg2';
+    this.mukhych.lieNextSwitchAt = now + Math.round((1200 + Math.random() * 2200));
+    this.mukhych.lieUntil = now + finalDuration;
+    this.renderSprite();
+  }
+
+  // Живой ритм ног с разгоном, торможением и привязкой к настроению
+  updateLyingCycle() {
+    if (this.mukhych.state !== 'lying') return;
+    const now = Date.now();
+    if (now < (this.mukhych.lieNextSwitchAt || 0)) return;
+
+    const profile = this.getLyingMoodProfile();
+    const targetPace = profile.targetMin + Math.random() * (profile.targetMax - profile.targetMin);
+    const delta = Math.max(-profile.paceStep, Math.min(profile.paceStep, targetPace - this.mukhych.liePace));
+    this.mukhych.liePace = Math.max(0, Math.min(1, this.mukhych.liePace + delta));
+    const pace = this.mukhych.liePace;
+
+    // С поднятой ноги всегда возвращаемся в промежуточный кадр stomachIdle
+    if (this.mukhych.lieFrame !== 'stomachIdle') {
+      this.mukhych.lieFrame = 'stomachIdle';
+      const [minIdle, maxIdle] = profile.idleRange;
+      const idleSec = minIdle + (1 - pace) * (maxIdle - minIdle);
+      this.mukhych.lieNextSwitchAt = now + Math.round(idleSec * 1000);
+      this.renderSprite();
+      return;
+    }
+
+    // При апатии или настроении < 4 чаще остаётся лежать неподвижно на stomachIdle
+    if (Math.random() > profile.startChance) {
+      const [minIdle, maxIdle] = profile.idleRange;
+      const waitSec = minIdle + (1 - pace) * (maxIdle - minIdle);
+      this.mukhych.lieNextSwitchAt = now + Math.round(waitSec * 1000);
+      return;
+    }
+
+    let nextLeg;
+    if (profile.mode === 'low' && Math.random() < 0.65) {
+      nextLeg = this.mukhych.lieLastLeg;
+    } else {
+      nextLeg = this.mukhych.lieLastLeg === 'stomachLeg1' ? 'stomachLeg2' : 'stomachLeg1';
+    }
+    this.mukhych.lieLastLeg = nextLeg;
+    this.mukhych.lieFrame = nextLeg;
+
+    const [minLeg, maxLeg] = profile.legRange;
+    const legSec = minLeg + (1 - pace) * (maxLeg - minLeg);
+    this.mukhych.lieNextSwitchAt = now + Math.round(legSec * 1000);
+    this.renderSprite();
+  }
+
+  getCurrentSurfaceObject() {
+    if (!this.mukhych.onSurface || !this.mukhych.surfaceId) return null;
+    const colliders = this.getActiveFurnitureColliders(this.mukhych.zone);
+    return colliders.find(c => c.id === this.mukhych.surfaceId) || null;
+  }
+  syncSurfaceLocalFromWorld(surfObj = null) {
+    const obj = surfObj || this.getCurrentSurfaceObject();
+    if (!obj || !obj.surface) return;
+    const ox = obj.surface.originX ?? obj.solid?.centerX ?? this.mukhych.x;
+    const oy = obj.surface.originY ?? obj.surface.frontSitY ?? this.mukhych.y;
+    this.mukhych.surfaceLocalX = this.mukhych.x - ox;
+    this.mukhych.surfaceLocalY = this.mukhych.y - oy;
+  }
+
+  applySurfaceLocalToWorld(surfObj = null) {
+    const obj = surfObj || this.getCurrentSurfaceObject();
+    if (!obj || !obj.surface) return;
+    const ox = obj.surface.originX ?? obj.solid?.centerX ?? this.mukhych.x;
+    const oy = obj.surface.originY ?? obj.surface.frontSitY ?? this.mukhych.y;
+    const wb = obj.surface.walkBounds;
+    const rawX = ox + (this.mukhych.surfaceLocalX || 0);
+    const rawY = oy + (this.mukhych.surfaceLocalY || 0);
+    this.mukhych.x = wb ? Math.max(wb.minX, Math.min(wb.maxX, rawX)) : rawX;
+    this.mukhych.y = wb ? Math.max(wb.minY, Math.min(wb.maxY, rawY)) : rawY;
+  }
+  getFurnitureOffset(id, room = this.currentRoom) {
+    if (!room || !room.state) return { dx: 0, dy: 0, rot: 0 };
+    if (!room.state.furnitureOffsets) {
+      room.state.furnitureOffsets = {};
+      if (room.state.furnitureLayout === 'shifted') {
+        room.state.furnitureOffsets[id] = { dx: 6, dy: 4, rot: -3 };
+      } else if (room.state.furnitureLayout === 'barricade') {
+        room.state.furnitureOffsets[id] = { dx: 28, dy: 12, rot: 8 };
+      }
+    }
+    return room.state.furnitureOffsets[id] || { dx: 0, dy: 0, rot: 0 };
+  }
+
+  moveFurnitureBy(id, deltaX = 0, deltaY = 0, deltaRot = 0, room = this.currentRoom) {
+    if (!room || !room.state) return;
+    const cur = this.getFurnitureOffset(id, room);
+    room.state.furnitureOffsets[id] = {
+      dx: Number((cur.dx + deltaX).toFixed(2)),
+      dy: Number((cur.dy + deltaY).toFixed(2)),
+      rot: Number((cur.rot + deltaRot).toFixed(2))
+    };
+    if (typeof room.saveRoomState === 'function') {
+      room.saveRoomState();
+    }
+    if (room === this.currentRoom) {
+      if (typeof room.renderRoomObjects === 'function') {
+        room.renderRoomObjects();
+      }
+      this.resolveOverlaps();
+      this.renderSprite();
+    }
+  }
+
+  resetFurnitureOffsets(id = null, room = this.currentRoom) {
+    if (!room || !room.state) return;
+    if (!room.state.furnitureOffsets) room.state.furnitureOffsets = {};
+    if (id) {
+      room.state.furnitureOffsets[id] = { dx: 0, dy: 0, rot: 0 };
+    } else {
+      room.state.furnitureOffsets = {};
+    }
+    room.state.furnitureLayout = 'normal';
+    if (typeof room.saveRoomState === 'function') {
+      room.saveRoomState();
+    }
+    if (room === this.currentRoom) {
+      if (typeof room.renderRoomObjects === 'function') {
+        room.renderRoomObjects();
+      }
+      this.resolveOverlaps();
+      this.renderSprite();
+    }
+  }
+
+  resolveOverlaps() {
+    if (!this.currentRoom) return;
+    if (!this.mukhych.zone) this.mukhych.zone = 'front';
+
+    if (this.mukhych.onSurface) {
+      const surfObj = this.getCurrentSurfaceObject();
+      if (!surfObj || !surfObj.surface) {
+        this.mukhych.onSurface = false;
+        this.mukhych.surfaceId = null;
+      } else {
+        this.applySurfaceLocalToWorld(surfObj);
+        return;
+      }
+    }
+
+    const hit = this.isFloorPointBlocked(this.mukhych.x, this.mukhych.y, this.mukhych.zone, true);
+    if (hit && hit.solid) {
+      const safeY = hit.solid.maxY + this.footPadding.y + 1.5;
+      const bounds = this.mukhych.zone === 'back'
+        ? (this.currentRoom.backWalkBounds || { minX: 20, maxX: 80, minY: 10, maxY: 90 })
+        : (this.currentRoom.walkBounds || { minX: 14, maxX: 86, minY: 0, maxY: 100 });
+
+      if (safeY <= bounds.maxY) {
+        this.mukhych.y = safeY;
+      } else {
+        const leftExit = hit.solid.minX - this.footPadding.x - 1.5;
+        const rightExit = hit.solid.maxX + this.footPadding.x + 1.5;
+        this.mukhych.x = (rightExit <= bounds.maxX) ? rightExit : Math.max(bounds.minX, leftExit);
+      }
+    }
+  }
+
+  findFreeFloorPoint(zone) {
+    const isBackZone = zone === 'back';
+    const bounds = (isBackZone && this.currentRoom.backWalkBounds)
+      ? this.currentRoom.backWalkBounds
+      : (this.currentRoom.walkBounds || { minX: 18, maxX: 82, minY: 0, maxY: 100 });
+
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const tx = Math.floor(Math.random() * (bounds.maxX - bounds.minX)) + bounds.minX;
+      const ty = Math.floor(Math.random() * (bounds.maxY - bounds.minY)) + bounds.minY;
+      if (!this.isFloorPointBlocked(tx, ty, zone, true)) {
+        return { x: tx, y: ty };
+      }
+    }
+    return {
+      x: Math.round((bounds.minX + bounds.maxX) / 2),
+      y: Math.max(bounds.minY, bounds.maxY - 6)
+    };
+  }
+  pickNewWalkTarget() {
     if (!this.currentRoom) return;
     if (this.mukhych.state === 'hidden_behind' || this.mukhych.state === 'under_bed') return;
 
     if (!this.mukhych.zone) this.mukhych.zone = 'front';
 
+    // 1. Специальные действия комнаты (залезть на мебель, слезть и т.д.)
+    if (typeof this.currentRoom.pickCustomWalkTarget === 'function') {
+      const customTarget = this.currentRoom.pickCustomWalkTarget(this);
+      if (customTarget) {
+        this.mukhych.state = 'walking';
+        this.mukhych.targetX = customTarget.x;
+        this.mukhych.targetY = customTarget.y;
+        return;
+      }
+      if (this.mukhych.state === 'sitting' || this.mukhych.isSittingDown) return;
+      if (this.mukhych.state === 'lying') return;
+
+    }
+
+    // 2. Если на поверхности мебели — ходим внутри её walkBounds (даже если мебель узкая)
+          if (this.mukhych.onSurface) {
+            const surfObj = this.getCurrentSurfaceObject();
+            if (surfObj && surfObj.surface) {
+              const wb = surfObj.surface.walkBounds;
+              this.mukhych.x = Math.max(wb.minX, Math.min(wb.maxX, nextX));
+              this.mukhych.y = Math.max(wb.minY, Math.min(wb.maxY, nextY));
+              this.syncSurfaceLocalFromWorld(surfObj);
+            } else {
+              this.mukhych.onSurface = false;
+              this.mukhych.surfaceId = null;
+            }
+          }
+
+    // 3. Обычная пауза на полу
     if (Math.random() < 0.4) {
       this.mukhych.state = 'idle';
       return;
     }
 
- const canSwitchZone = Date.now() > (this.mukhych.zoneSwitchCooldownUntil || 0);
- if (!this.mukhych.onSurface && canSwitchZone && Math.random() < 0.30) {
-   this.mukhych.state = 'walking';
-   this.mukhych.switchingZone = true;
-
-   // Даём комнате заранее знать о переходе (для будущего планирования прыжка на диван)
-   if (typeof this.currentRoom.pickCustomWalkTarget === 'function') {
-     this.currentRoom.pickCustomWalkTarget(this);
-   }
+    // 4. Переход между передним и задним планом
+    const canSwitchZone = Date.now() > (this.mukhych.zoneSwitchCooldownUntil || 0);
+    if (!this.mukhych.onSurface && canSwitchZone && Math.random() < 0.30) {
+      this.mukhych.state = 'walking';
+      this.mukhych.switchingZone = true;
 
       const side = window.mukhychBrain
         ? window.mukhychBrain.pickApproachSide(this.mukhych.x)
@@ -281,36 +614,20 @@ class MukhychWorld {
       this.mukhych.targetX = side === 'left' ? -14 : 114;
       this.mukhych.targetY = 128;
       return;
- }
+    }
 
-
+    // 5. Случайная свободная точка на полу (вне любой мебели)
     this.mukhych.switchingZone = false;
     this.mukhych.pathBlockCount = 0;
     this.mukhych.maxBlockAttempts = null;
-    const isBackZone = this.mukhych.zone === 'back';
 
-    const bounds = (isBackZone && this.currentRoom.backWalkBounds)
-      ? this.currentRoom.backWalkBounds
-      : (this.currentRoom.walkBounds || { minX: 18, maxX: 82, minY: 0, maxY: 100 });
-
-    let tx = Math.floor(Math.random() * (bounds.maxX - bounds.minX)) + bounds.minX;
-    let ty = Math.floor(Math.random() * (bounds.maxY - bounds.minY)) + bounds.minY;
-
-    if (!this.mukhych.onSurface && typeof this.currentRoom.isPointBlocked === 'function') {
-      let guard = 0;
-      while (this.currentRoom.isPointBlocked(tx, ty, this.mukhych.zone) && guard < 15) {
-        tx = Math.floor(Math.random() * (bounds.maxX - bounds.minX)) + bounds.minX;
-        ty = Math.floor(Math.random() * (bounds.maxY - bounds.minY)) + bounds.minY;
-        guard++;
-      }
-    }
-
+    const freePt = this.findFreeFloorPoint(this.mukhych.zone);
     this.mukhych.state = 'walking';
-    this.mukhych.targetX = tx;
-    this.mukhych.targetY = ty;
+    this.mukhych.targetX = freePt.x;
+    this.mukhych.targetY = freePt.y;
   }
 
-      isFootOnFloor() {
+  isFootOnFloor() {
     if (this.mukhych.state !== 'walking') return true;
     const frames = this.mukhychSprites.walk[this.mukhych.direction];
     if (!frames || frames.length === 0) return true;
@@ -328,10 +645,7 @@ class MukhychWorld {
     if (currentDir === targetDir && currentFacing === nextFacing) return;
 
     const footDown = this.isFootOnFloor();
-    // Если нога в воздухе: с вероятностью 55% быстро крутится на одной ноге (как в танце),
-    // иначе сначала ставит вторую ногу на пол (idle) и поворачивается спокойно
-       const mood = window.mukhychBrain?.state?.mood || 'neutral';
-    // Заготовка вероятности резкого поворота на одной ноге по настроениям (потом настроишь точные проценты)
+    const mood = window.mukhychBrain?.state?.mood || 'neutral';
     const spinChanceByMood = {
       apathy: 0.1,
       extremely_negative: 0.85,
@@ -342,14 +656,13 @@ class MukhychWorld {
 
     const spinChance = spinChanceByMood[mood] ?? 0.5;
     const spinOnOneFoot = !footDown && Math.random() < spinChance;
-
     const useWalkMidFrame = !footDown && spinOnOneFoot;
 
     if (!footDown && !spinOnOneFoot) {
-      this.mukhych.animFrame = 2; // Ставим обе ноги на пол (кадр idle в цикле шага)
+      this.mukhych.animFrame = 2;
     }
 
-    const isAngry = window.mukhychBrain?.state?.mood === 'extremely_negative';
+    const isAngry = mood === 'extremely_negative';
     const baseDelay = isAngry ? 110 : 220;
     const turnDelay = spinOnOneFoot ? Math.round(baseDelay * 0.45) : baseDelay;
 
@@ -415,7 +728,7 @@ class MukhychWorld {
       this.renderSprite();
     }
   }
-  // Запускает любую эмоцию/позу из папки emotions и фиксирует её минимум на minDurationMs (по умолчанию 5 сек)
+
   setEmotion(emotionKey, minDurationMs = 5000) {
     this.mukhych.activeEmotion = emotionKey;
     this.mukhych.emotionHoldUntil = emotionKey ? (Date.now() + minDurationMs) : 0;
@@ -425,6 +738,7 @@ class MukhychWorld {
   isEmotionLocked() {
     return Date.now() < (this.mukhych.emotionHoldUntil || 0);
   }
+
   isZoneExitBlockedByCamera(side) {
     if (this.isLookingBack || this.mukhych.zone === 'back') return false;
     const depthFactor = Math.max(0, Math.min(1.3, this.mukhych.y / 100));
@@ -432,7 +746,6 @@ class MukhychWorld {
     const screenX = perspectiveX - this.cameraAngle * 0.375;
     return (side === 'left' && screenX > -6) || (side === 'right' && screenX < 106);
   }
-
   startLoop() {
     let idleTick = 0;
     let stepDistanceAccum = 0;
@@ -441,14 +754,29 @@ class MukhychWorld {
     setInterval(() => {
       if (!this.currentRoom) return;
       if (!this.mukhych.zone) this.mukhych.zone = 'front';
-      // Пока Мухыч держит любую эмоцию/позу из папки emotions (минимум 5 сек) — он не срывается с места и не крутится
-      if (this.isEmotionLocked()) {
-        return;
+      if (this.isEmotionLocked()) return;
+
+      if (this.mukhych.state === 'lying') {
+        this.updateLyingCycle();
       }
 
-       if (this.mukhych.state === 'idle' && Math.random() < 0.015) {
+      const canActFromIdle = this.mukhych.state === 'idle' && Math.random() < 0.015;
+      const canStandUpFromSit =
+        this.mukhych.state === 'sitting' &&
+        !this.mukhych.isSittingDown &&
+        Date.now() >= (this.mukhych.sitUntil || 0);
+      const canStandUpFromLie =
+        this.mukhych.state === 'lying' &&
+        Date.now() >= (this.mukhych.lieUntil || 0);
+
+      if (canActFromIdle || canStandUpFromSit || canStandUpFromLie) {
+        if (this.mukhych.state === 'lying') {
+          this.mukhych.state = 'idle';
+          this.renderSprite();
+        }
         this.pickNewWalkTarget();
       }
+
 
       if (typeof this.currentRoom.onTick === 'function' && Math.random() < 0.003) {
         this.currentRoom.onTick(this, window.mukhychBrain?.state);
@@ -482,37 +810,22 @@ class MukhychWorld {
             this.mukhych.switchingZone = false;
             this.mukhych.switchSide = null;
             this.mukhych.onSurface = false;
+            this.mukhych.surfaceId = null;
             this.mukhych.zone = this.mukhych.zone === 'front' ? 'back' : 'front';
             this.mukhych.x = side === 'left' ? 92 : 8;
             this.mukhych.y = 118;
 
-            const nextBounds = this.mukhych.zone === 'back'
-              ? (this.currentRoom.backWalkBounds || { minX: 25, maxX: 75, minY: 10, maxY: 85 })
-              : (this.currentRoom.walkBounds || { minX: 18, maxX: 82, minY: 0, maxY: 95 });
-
-            let tx = Math.floor(Math.random() * (nextBounds.maxX - nextBounds.minX)) + nextBounds.minX;
-            let ty = Math.floor(Math.random() * (nextBounds.maxY - nextBounds.minY)) + nextBounds.minY;
-
-            if (typeof this.currentRoom.isPointBlocked === 'function') {
-              let guard = 0;
-              while (this.currentRoom.isPointBlocked(tx, ty, this.mukhych.zone) && guard < 20) {
-                tx = Math.floor(Math.random() * (nextBounds.maxX - nextBounds.minX)) + nextBounds.minX;
-                ty = Math.floor(Math.random() * (nextBounds.maxY - nextBounds.minY)) + nextBounds.minY;
-                guard++;
-              }
+            const freePt = this.findFreeFloorPoint(this.mukhych.zone);
+            this.mukhych.targetX = freePt.x;
+            this.mukhych.targetY = freePt.y;
+          } else {
+            this.mukhych.state = 'idle';
+            this.mukhych.descendingSurface = false;
+            stepDistanceAccum = 0;
+            if (typeof this.currentRoom.onReachTarget === 'function') {
+              this.currentRoom.onReachTarget(this);
             }
-
-            this.mukhych.targetX = tx;
-            this.mukhych.targetY = ty;
-
-       } else {
-         this.mukhych.state = 'idle';
-         this.mukhych.descendingSurface = false;
-         stepDistanceAccum = 0;
-         if (typeof this.currentRoom.onReachTarget === 'function') {
-           this.currentRoom.onReachTarget(this);
-         }
-       }
+          }
 
           this.renderSprite();
         } else {
@@ -531,24 +844,47 @@ class MukhychWorld {
 
           const stepX = (dx / dist) * currentSpeed;
           const stepY = (dy / dist) * (currentSpeed * 0.75);
+          const nextX = this.mukhych.x + stepX;
+          const nextY = this.mukhych.y + stepY;
 
-          this.mukhych.x += stepX;
-          this.mukhych.y += stepY;
-
-          if (!this.mukhych.onSurface && !this.mukhych.descendingSurface && typeof this.currentRoom.isPointBlocked === 'function') {
-            if (this.currentRoom.isPointBlocked(this.mukhych.x, this.mukhych.y, this.mukhych.zone)) {
-              this.mukhych.x -= stepX * 2;
-              this.mukhych.y -= stepY * 2;
-              this.pickNewWalkTarget();
-              // Не даём ему зависнуть в idle прямо на углу мебели — сразу идём к свободной точке
-              if (this.mukhych.state === 'idle') {
-                const b = this.currentRoom.backWalkBounds || { minX: 30, maxX: 75, minY: 55, maxY: 88 };
-                this.mukhych.state = 'walking';
-                this.mukhych.targetX = b.maxX - 5;
-                this.mukhych.targetY = b.maxY - 5;
-              }
-              return;
+          // 1. На поверхности мебели — удерживаем строго внутри её walkBounds
+          if (this.mukhych.onSurface) {
+            const surfObj = this.getCurrentSurfaceObject();
+            if (surfObj && surfObj.surface) {
+              const wb = surfObj.surface.walkBounds;
+              this.mukhych.x = Math.max(wb.minX, Math.min(wb.maxX, nextX));
+              this.mukhych.y = Math.max(wb.minY, Math.min(wb.maxY, nextY));
+            } else {
+              this.mukhych.onSurface = false;
+              this.mukhych.surfaceId = null;
             }
+          }
+          // 2. На полу — проверяем столкновение с жёстким коллайдером мебели
+          else if (!this.mukhych.descendingSurface && !this.mukhych.switchingZone) {
+            const hit = this.isStepBlocked(this.mukhych.x, this.mukhych.y, nextX, nextY, this.mukhych.zone);
+            if (hit) {
+              const canSlideX = !this.isStepBlocked(this.mukhych.x, this.mukhych.y, nextX, this.mukhych.y, this.mukhych.zone);
+              const canSlideY = !this.isStepBlocked(this.mukhych.x, this.mukhych.y, this.mukhych.x, nextY, this.mukhych.zone);
+
+              if (canSlideX && Math.abs(stepX) > 0.01) {
+                this.mukhych.x = nextX;
+              } else if (canSlideY && Math.abs(stepY) > 0.01) {
+                this.mukhych.y = nextY;
+              } else {
+                const freePt = this.findFreeFloorPoint(this.mukhych.zone);
+                this.mukhych.targetX = freePt.x;
+                this.mukhych.targetY = freePt.y;
+                return;
+              }
+            } else {
+              this.mukhych.x = nextX;
+              this.mukhych.y = nextY;
+            }
+          }
+          // 3. Специальный переход или спуск
+          else {
+            this.mukhych.x = nextX;
+            this.mukhych.y = nextY;
           }
 
           stepDistanceAccum += Math.hypot(stepX, stepY);
@@ -558,7 +894,7 @@ class MukhychWorld {
             this.renderSprite();
           }
         }
-            } else {
+      } else {
         idleTick++;
         if (this.mukhych.state === 'idle' && !this.mukhych.isTurning && !this.isEmotionLocked() && Math.random() < 0.004) {
           const dirs = ['side', 'back'];
@@ -570,13 +906,13 @@ class MukhychWorld {
           this.mukhych.animFrame++;
 
           if (this.mukhych.direction === 'front') {
-            const baseTiltChance = 0.0025; // Базовый шанс 0.25% (~раз в 20-25 минут)
-            const baseHandChance = 0.45;   // Шанс поднять руку после наклона
+            const baseTiltChance = 0.0025;
+            const baseHandChance = 0.45;
             const now = Date.now();
 
             if (this.mukhych.activeEmotion === 'tilt') {
               if (Math.random() < baseHandChance) {
-                this.setEmotion('tiltHand', 5000); // Держим руку минимум 5 секунд
+                this.setEmotion('tiltHand', 5000);
               } else {
                 this.setEmotion(null, 0);
                 this.mukhych.tiltCooldownUntil = now + 18 * 60 * 1000;
@@ -587,7 +923,7 @@ class MukhychWorld {
             } else {
               const canTilt = now > (this.mukhych.tiltCooldownUntil || 0);
               if (canTilt && Math.random() < baseTiltChance) {
-                this.setEmotion('tilt', 5000); // Держим наклон минимум 5 секунд
+                this.setEmotion('tilt', 5000);
               }
             }
           } else if (this.mukhych.activeEmotion) {
@@ -624,28 +960,72 @@ class MukhychWorld {
           maxScale: 1.75
         });
 
-    const surfaceLift = (typeof this.currentRoom.getSurfaceLift === 'function')
-      ? this.currentRoom.getSurfaceLift(this)
-      : 0;
+    let surfaceLift = 0;
+    const surfObj = this.getCurrentSurfaceObject();
+    if (surfObj && surfObj.surface) {
+      surfaceLift = (typeof surfObj.surface.customLift === 'number')
+        ? surfObj.surface.customLift
+        : (surfObj.surface.liftPercent || 0);
+      if (this.mukhych.state === 'sitting' && this.mukhych.sitStyle !== 'squat') {
+        surfaceLift -= 5.5;
+      }
+    }
+    if (surfObj && surfObj.surface && surfObj.surface.rotationDeg) {
+      const rad = (surfObj.surface.rotationDeg * Math.PI) / 180;
+      const localX = this.mukhych.surfaceLocalX || 0;
+      // В CSS положительный rotate крутит по часовой стрелке: при localX < 0 край поднимается, при отрицательном rot — опускается
+      surfaceLift -= localX * Math.sin(rad) * 1.6;
+    }
 
-    const bottomPos = p.floorTopPercent - depthFactor * (p.floorTopPercent - p.floorBottomPercent) + surfaceLift;
-    const scale = p.minScale + depthFactor * (p.maxScale - p.minScale);
+    const poseKey = this.mukhych.state === 'lying'
+      ? (this.mukhych.onSurface ? 'lyingSurface' : 'lyingFloor')
+      : (this.mukhych.state === 'sitting'
+          ? (this.mukhych.sitStyle === 'squat' ? 'squat' : 'sitting')
+          : null);
+    const devTune = (poseKey && window.mukhychDevPoseTune?.[poseKey]) || null;
+    const poseScalePresets = {
+      lyingFloor: 1.28,
+      lyingSurface: 1.09,
+      sitting: 1,
+      squat: 1
+    };
+    const poseBottomPerScale = {
+      lyingFloor: -16.5,
+      lyingSurface: -2.6,
+      sitting: 0,
+      squat: 0
+    };
+    const baseScale = p.minScale + depthFactor * (p.maxScale - p.minScale);
+    const poseScaleMult = devTune ? devTune.scaleMult : (poseKey ? poseScalePresets[poseKey] : 1);
+    const scale = baseScale * poseScaleMult;
+    const baseBottomFix = poseKey ? poseBottomPerScale[poseKey] * scale : 0;
+    const poseBottomFix = devTune ? (baseBottomFix + devTune.bottomFix) : baseBottomFix;
+    const bottomPos = p.floorTopPercent - depthFactor * (p.floorTopPercent - p.floorBottomPercent) + surfaceLift + poseBottomFix;
     const perspectiveX = 50 + (this.mukhych.x - 50) * (0.55 + 0.45 * depthFactor);
 
     const cameraShiftX = this.isLookingBack ? 0 : (-this.cameraAngle * 0.375);
     spriteEl.style.left = `${perspectiveX + cameraShiftX}%`;
     spriteEl.style.bottom = `${bottomPos}%`;
-    spriteEl.style.zIndex = Math.round(10 + depthFactor * 50 + (this.mukhych.onSurface ? 25 : 0));
+
+    let zIndex = Math.round(10 + depthFactor * 50);
+    if (surfObj && surfObj.zIndex) {
+      zIndex = surfObj.zIndex + 5;
+    }
+    spriteEl.style.zIndex = zIndex;
     spriteEl.style.transformOrigin = 'bottom center';
 
     let frames = [];
     let forceFlipX = null;
     const dir = this.mukhych.direction;
 
-        if (this.mukhych.state === 'sitting') {
+    if (this.mukhych.state === 'sitting') {
       this.mukhych.direction = 'front';
       const sitType = this.mukhych.sitStyle || 'cute';
       frames = this.mukhychSprites.sitting[sitType] || this.mukhychSprites.sitting.cute;
+    } else if (this.mukhych.state === 'lying') {
+      const lieKey = this.mukhych.lieFrame || 'stomachIdle';
+      const liePath = this.mukhychSprites.lying[lieKey] || this.mukhychSprites.lying.stomachIdle;
+      frames = [liePath];
     } else if (this.mukhych.isTurning) {
       frames = this.mukhychSprites.walk[dir]?.length ? this.mukhychSprites.walk[dir] : this.mukhychSprites.walk.side;
     } else if (this.mukhych.state === 'idle') {
@@ -673,35 +1053,56 @@ class MukhychWorld {
     }
 
     const currentPath = frames[this.mukhych.animFrame % frames.length];
-    const isSideSprite = (currentPath.includes('walk_') && !currentPath.includes('walk_back_') && !currentPath.includes('walk_front_')) || currentPath.includes('idle_side');
-    const flipX = forceFlipX !== null ? forceFlipX : (isSideSprite ? this.mukhych.facing : 1);
+    const isSideSprite =
+      (currentPath.includes('walk_') &&
+        !currentPath.includes('walk_back_') &&
+        !currentPath.includes('walk_front_')) ||
+      currentPath.includes('idle_side') ||
+      currentPath.includes('lie_');
+
+    const flipX =
+      forceFlipX !== null
+        ? forceFlipX
+        : isSideSprite
+          ? this.mukhych.facing
+          : 1;
 
     spriteEl.style.transform = `translateX(-50%) scale(${scale * flipX}, ${scale})`;
 
     if (this.checkAsset(currentPath)) {
       spriteEl.classList.remove('placeholder-sprite');
+      spriteEl.style.pointerEvents = 'none';
       let imgEl = spriteEl.querySelector('img');
+      let hitEl = spriteEl.querySelector('#mukhychHitbox');
       if (!imgEl) {
         spriteEl.innerHTML = '';
         imgEl = document.createElement('img');
         imgEl.alt = 'Мухыч';
+        imgEl.style.pointerEvents = 'none';
         spriteEl.appendChild(imgEl);
+
+        hitEl = document.createElement('div');
+        hitEl.id = 'mukhychHitbox';
+        hitEl.style.cssText = 'position:absolute; top:5%; bottom:0; left:32%; width:36%; pointer-events:auto;';
+        spriteEl.appendChild(hitEl);
       }
       if (imgEl.getAttribute('src') !== currentPath) {
         imgEl.src = currentPath;
       }
+
     } else {
       spriteEl.classList.add('placeholder-sprite');
       const actionText = this.mukhych.state === 'walking' ? 'ИДЁТ' : 'СТОИТ';
-      spriteEl.innerHTML = `
-        <div style="transform: scaleX(${flipX}); text-align:center;">
-          <b>[МУХЫЧ]</b><br>
-          <small>${actionText} (${dir})</small><br>
-          <span style="font-size:10px; opacity:0.7;">${currentPath}</span>
-        </div>
-      `;
+      spriteEl.innerHTML = [
+        `<div style="transform: scaleX(${flipX}); text-align:center;">`,
+        `  <b>[МУХЫЧ]</b><br>`,
+        `  <small>${actionText} (${dir})</small><br>`,
+        `  <span style="font-size:10px; opacity:0.7;">${currentPath}</span>`,
+        `</div>`
+      ].join('');
     }
   }
 }
 
 window.mukhychWorld = new MukhychWorld();
+

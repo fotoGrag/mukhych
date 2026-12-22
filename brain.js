@@ -2,30 +2,20 @@ class MukhychBrain {
   constructor() {
     this.storageKey = 'mukhych_brain_state_v2';
     this.state = this.loadState();
-    this.initTimeAndActivityTracker();
   }
 
-  // Локальная дата телефона в формате YYYY-MM-DD (без сдвига в UTC)
-  getLocalDateStr(dateObj = new Date()) {
-    const y = dateObj.getFullYear();
-    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-    const d = String(dateObj.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }
-
-  getDefaultState(periodStart = null, nextPeriodThreshold = 4, deathInheritance = null, pastHeardSongs = []) {
+   getDefaultState(periodStart = null, deathInheritance = null, pastHeardSongs = []) {
     const startingRelationships = ['in_love', 'enemy', 'friendly'];
     const initialRelationship = startingRelationships[Math.floor(Math.random() * startingRelationships.length)];
-    const todayStr = this.getLocalDateStr();
     const handRoll = Math.random();
     const handedness = handRoll < 0.89 ? 'right' : (handRoll < 0.99 ? 'left' : 'ambidextrous');
 
+    const learnPool = ['high', 'medium', 'low'];
+    const learningSpeed = learnPool[Math.floor(Math.random() * learnPool.length)];
+
     return {
-      periodStart: periodStart || localStorage.getItem('mukhych_period_start') || todayStr,
-      periodStartTimestamp: Date.now(), // Точный момент старта периода для синхронизации времени
-      threshold: nextPeriodThreshold,
-      timeSpeedMultiplier: 1.0,
-      contrarianMode: false,
+      periodStart: periodStart || localStorage.getItem('mukhych_period_start') || window.mukhychTime.getLocalDateStr(),
+      learningSpeed: learningSpeed,
       handedness: handedness,
       relationship: initialRelationship,
       relationshipFormed: true,
@@ -43,17 +33,10 @@ class MukhychBrain {
       heardSongsThisPeriod: [],
       bannedPastSongs: deathInheritance ? [] : pastHeardSongs,
 
-      // Статистика времени и режима игрока:
-      playerStats: {
-        dailyPlaySeconds: { [todayStr]: 0 }, // Сколько секунд проведено в игре по датам
-        sleepLogs: [],                       // Записи: { date, sleepTime, wakeTime, sleepMins, wakeMins }
-        lastActiveTimestamp: Date.now(),     // Последний миг активности в игре
-        lastSeenHour: new Date().getHours()
-      },
-
       traits: {}
     };
   }
+
 
   loadState() {
     const raw = localStorage.getItem(this.storageKey);
@@ -68,30 +51,14 @@ class MukhychBrain {
     const parsed = JSON.parse(raw);
 
     if (currentPeriod && parsed.periodStart !== currentPeriod) {
-      const newThreshold = parsed.timeSpeedMultiplier > 1.5
-        ? Math.min(parsed.threshold + 3, 10)
-        : Math.max(4, parsed.threshold - 1);
-
       const allPastSongs = Array.from(new Set([
         ...(parsed.bannedPastSongs || []),
         ...(parsed.heardSongsThisPeriod || [])
       ]));
 
-      const fresh = this.getDefaultState(currentPeriod, newThreshold, null, allPastSongs);
+      const fresh = this.getDefaultState(currentPeriod, null, allPastSongs);
       this.saveState(fresh);
       return fresh;
-    }
-
-     // Защита для старых сохранений, где еще не было playerStats
-    if (!parsed.playerStats) {
-      const todayStr = this.getLocalDateStr();
-      parsed.periodStartTimestamp = parsed.periodStartTimestamp || Date.now();
-      parsed.playerStats = {
-        dailyPlaySeconds: { [todayStr]: 0 },
-        sleepLogs: [],
-        lastActiveTimestamp: Date.now(),
-        lastSeenHour: new Date().getHours()
-      };
     }
 
     if (!parsed.handedness) {
@@ -139,13 +106,12 @@ class MukhychBrain {
       }
     }
 
-    // 4. Страхуем статистику игрока
-    if (!state.playerStats || typeof state.playerStats !== 'object') {
-      state.playerStats = defaults.playerStats;
-    } else {
-      state.playerStats.dailyPlaySeconds = state.playerStats.dailyPlaySeconds || {};
-      state.playerStats.sleepLogs = Array.isArray(state.playerStats.sleepLogs) ? state.playerStats.sleepLogs : [];
-    }
+    // 4. Убираем устаревшие поля времени и редкого режима
+    delete state.playerStats;
+    delete state.timeSpeedMultiplier;
+    delete state.periodStartTimestamp;
+    delete state.contrarianMode;
+    delete state.threshold;
   }
 
 
@@ -171,251 +137,158 @@ class MukhychBrain {
   }
 
   triggerPlayerDeath() {
-    const today = this.getLocalDateStr();
+    const today = window.mukhychTime.getLocalDateStr();
     localStorage.setItem('mukhych_period_start', today);
     const inheritance = { bookmarkedNotes: [...this.state.bookmarkedNotes] };
-    this.state = this.getDefaultState(today, this.state.threshold, inheritance, []);
+    this.state = this.getDefaultState(today, inheritance, []);
+    window.mukhychTime.resetForNewPeriod(today);
     this.saveState();
     return this.state;
   }
-  // === СИСТЕМА ВРЕМЕНИ И РЕЖИМА ДНЯ ИГРОКА ===
 
-  initTimeAndActivityTracker() {
-    this.checkSleepAndReturn();
+  // Гибкая таблица связей: как уже закреплённые привычки/черты добавляют шанс новым вариантам
+  getTraitSynergyBoosts(targetCategory, options) {
+    const boosts = {};
+    const locked = {};
+    for (const [cat, tr] of Object.entries(this.state.traits || {})) {
+      if (tr && tr.lockedValue) locked[cat] = tr.lockedValue;
+    }
 
-    // Каждую секунду считаем время в игре (только если вкладка реально открыта на экране)
-    setInterval(() => {
-      if (document.hidden) return;
-      const now = Date.now();
-      const todayStr = this.getLocalDateStr(new Date(now));
-      const stats = this.state.playerStats;
-
-      stats.dailyPlaySeconds[todayStr] = (stats.dailyPlaySeconds[todayStr] || 0) + 1;
-      stats.lastActiveTimestamp = now;
-      stats.lastSeenHour = new Date(now).getHours();
-
-      // Сохраняем в память каждые 10 секунд, чтобы не грузить телефон
-      if (stats.dailyPlaySeconds[todayStr] % 10 === 0) {
-        this.saveState();
+    const synergyRules = [
+      {
+        whenCategory: 'favorite_camera',
+        whenValues: ['мыльница', 'HOGA', 'Dexp', 'KV88'],
+        targetCategory: 'habit_style',
+        boostOptions: { chaotic: 4, nocturnal: 2 }
+      },
+      {
+        whenCategory: 'favorite_camera',
+        whenValues: ['CPM35', 'InstSQ', 'InstSQC', 'DSLIDE'],
+        targetCategory: 'habit_style',
+        boostOptions: { aesthetic: 4, nostalgic: 3 }
       }
-    }, 1000);
+    ];
 
-    // Фиксируем момент закрытия/сворачивания вкладки и возвращения в игру
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        this.state.playerStats.lastActiveTimestamp = Date.now();
-        this.state.playerStats.lastSeenHour = new Date().getHours();
-        this.saveState();
-      } else {
-        this.checkSleepAndReturn();
-      }
-    });
-  }
-
-  // Проверка: уходил ли игрок спать и когда вернулся
-  checkSleepAndReturn() {
-    const stats = this.state.playerStats;
-    const now = Date.now();
-    const lastActive = stats.lastActiveTimestamp || now;
-    const absenceHours = (now - lastActive) / (1000 * 60 * 60);
-
-    const lastDate = new Date(lastActive);
-    const sleepHour = lastDate.getHours();
-    const isNightOrLateEvening = (sleepHour >= 20 || sleepHour <= 5);
-
-    // Если игрок вышел вечером/ночью и отсутствовал больше 3 часов — записываем сон и пробуждение
-    if (isNightOrLateEvening && absenceHours >= 3 && absenceHours <= 18) {
-      const wakeDate = new Date(now);
-      const sleepMins = lastDate.getHours() * 60 + lastDate.getMinutes();
-      const wakeMins = wakeDate.getHours() * 60 + wakeDate.getMinutes();
-
-      const formatTime = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-      const dateKey = this.getLocalDateStr(wakeDate);
-
-      // Записываем только 1 ночной сон за конкретную дату, чтобы дневные перерывы не путались
-      if (!stats.sleepLogs.some(log => log.date === dateKey)) {
-        stats.sleepLogs.push({
-          date: dateKey,
-          sleepTime: formatTime(lastDate),
-          wakeTime: formatTime(wakeDate),
-          sleepMins,
-          wakeMins
-        });
+    for (const rule of synergyRules) {
+      if (rule.targetCategory !== targetCategory) continue;
+      const actualVal = locked[rule.whenCategory];
+      if (actualVal && rule.whenValues.includes(actualVal)) {
+        for (const [optName, bonus] of Object.entries(rule.boostOptions)) {
+          if (options.includes(optName)) {
+            boosts[optName] = (boosts[optName] || 0) + bonus;
+          }
+        }
       }
     }
 
-    stats.lastActiveTimestamp = now;
-    stats.lastSeenHour = new Date(now).getHours();
-    this.saveState();
+    return boosts;
   }
 
-  // Получить текущий день периода (считает даже дни, когда игрок не заходил)
-  getPeriodDayCount() {
-    const startParts = (this.state.periodStart || this.getLocalDateStr()).split('-').map(Number);
-    const startMidnight = new Date(startParts[0], startParts[1] - 1, startParts[2]).getTime();
-    const now = new Date();
-    const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const diffDays = Math.floor((todayMidnight - startMidnight) / (1000 * 60 * 60 * 24));
-    return Math.max(1, diffDays + 1);
-  }
-
-  // Синхронизированное внутриигровое время (отталкивается от часов телефона при старте периода)
-  getInGameTimeInfo() {
-    const mult = this.state.timeSpeedMultiplier || 1.0;
-    const startTs = this.state.periodStartTimestamp || Date.now();
-    const elapsedRealMs = Date.now() - startTs;
-    const inGameDate = new Date(startTs + elapsedRealMs * mult);
-
-    const timeStr = `${String(inGameDate.getHours()).padStart(2, '0')}:${String(inGameDate.getMinutes()).padStart(2, '0')}`;
-    const dateStr = this.getLocalDateStr(inGameDate);
-    return { timeStr, dateStr, inGameDate };
-  }
-
-  // Сводка статистики времени в игре и сна для тех. панели и мозга Мухыча
-  getFormattedPlayerStats() {
-    const stats = this.state.playerStats;
-    const todayStr = this.getLocalDateStr();
-    const todaySec = stats.dailyPlaySeconds[todayStr] || 0;
-
-    const allDays = Object.values(stats.dailyPlaySeconds);
-    const totalSec = allDays.reduce((a, b) => a + b, 0);
-    const avgSec = allDays.length > 0 ? Math.round(totalSec / allDays.length) : 0;
-
-    const fmtDuration = (sec) => {
-      const h = Math.floor(sec / 3600);
-      const m = Math.floor((sec % 3600) / 60);
-      return h > 0 ? `${h}ч ${m}м` : `${m}м ${sec % 60}с`;
+  getLearningParams() {
+    const profiles = {
+      high: { threshold: 4, lead: 2, maxParallel: 3 },
+      medium: { threshold: 8, lead: 3, maxParallel: 2 },
+      low: { threshold: 15, lead: 5, maxParallel: 2 }
     };
-
-    const fmtMinsToClock = (mins) => {
-      const normalized = ((Math.round(mins) % 1440) + 1440) % 1440;
-      const h = Math.floor(normalized / 60);
-      const m = normalized % 60;
-      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-    };
-
-    let avgSleepStr = 'нет данных';
-    let avgWakeStr = 'нет данных';
-    let lastSleepStr = 'нет данных';
-
-    if (stats.sleepLogs.length > 0) {
-      const last = stats.sleepLogs[stats.sleepLogs.length - 1];
-      lastSleepStr = `ушла в ${last.sleepTime}, вернулась в ${last.wakeTime}`;
-
-      // Корректное среднее через полночь (например 23:00 -> -60 мин, 01:00 -> +60 мин)
-      const adjustedSleepMins = stats.sleepLogs.map(l => l.sleepMins >= 720 ? l.sleepMins - 1440 : l.sleepMins);
-      const avgSleep = adjustedSleepMins.reduce((a, b) => a + b, 0) / adjustedSleepMins.length;
-      const avgWake = stats.sleepLogs.reduce((a, b) => a + b.wakeMins, 0) / stats.sleepLogs.length;
-
-      avgSleepStr = fmtMinsToClock(avgSleep);
-      avgWakeStr = fmtMinsToClock(avgWake);
-    }
-
-    return {
-      dayNumber: this.getPeriodDayCount(),
-      todayPlaytime: fmtDuration(todaySec),
-      avgPlaytime: fmtDuration(avgSec),
-      lastSleepStr,
-      avgSleepStr,
-      avgWakeStr
-    };
+    return profiles[this.state.learningSpeed] || profiles.medium;
   }
 
-  // === ЛОГИКА ВЫБОРА И ЧЕРТ ===
-
-  decide(category, options, externalWeights = null) {
+  // Универсальный механизм выбора и формирования привычек/черт с лимитом слотов и синергиями
+  decide(category, options, externalWeights = null, extraBoosts = null) {
     if (!options || options.length === 0) return null;
 
+    const { threshold, lead, maxParallel } = this.getLearningParams();
+
     if (!this.state.traits[category]) {
+      const activeFormingCount = Object.values(this.state.traits)
+        .filter(t => t && !t.lockedValue && t.isForming).length;
+
       this.state.traits[category] = {
-        mode: 'random',
         history: {},
+        focusPool: [],
         lockedValue: null,
-        attempts: 0
+        isForming: activeFormingCount < maxParallel
       };
     }
 
     const trait = this.state.traits[category];
+    if (!Array.isArray(trait.focusPool)) trait.focusPool = [];
 
-    if ((trait.mode === 'dominant' || trait.mode === 'rare_love') && trait.lockedValue) {
-      if (options.includes(trait.lockedValue)) return trait.lockedValue;
+    // 1. Если привычка/черта уже закреплена и вариант доступен — возвращаем её
+    if (trait.lockedValue && options.includes(trait.lockedValue)) {
+      return trait.lockedValue;
     }
 
-    if (this.state.contrarianMode) {
-      const rarest = this.pickLeastUsed(options, externalWeights || trait.history);
-      trait.mode = 'rare_love';
-      trait.lockedValue = rarest;
-      this.recalculateGlobalMeta();
-      this.saveState();
-      return rarest;
+    // 2. Если слоты формирования заняты другими привычками — пробуем разовый вариант без накопления
+    if (!trait.isForming) {
+      const activeFormingCount = Object.values(this.state.traits)
+        .filter(t => t && !t.lockedValue && t.isForming).length;
+      if (activeFormingCount < maxParallel) {
+        trait.isForming = true;
+      } else {
+        return options[Math.floor(Math.random() * options.length)];
+      }
     }
 
-    if (trait.mode === 'pure_chaos') {
-      return options[Math.floor(Math.random() * options.length)];
+    // 3. Собираем веса: частота из заметок + синергии от уже готовых привычек + внешние бонусы
+    const synergyBoosts = this.getTraitSynergyBoosts(category, options);
+    const combinedWeights = {};
+    options.forEach(opt => {
+      const baseFreq = externalWeights ? (externalWeights[opt] || 1) : 1;
+      const syn = synergyBoosts[opt] || 0;
+      const ext = extraBoosts ? (extraBoosts[opt] || 0) : 0;
+      combinedWeights[opt] = Math.max(1, baseFreq + syn + ext);
+    });
+
+    // 4. Формируем компактный фокус-пул (до 6 кандидатов: самые сильные + самые редкие + случайные)
+    trait.focusPool = trait.focusPool.filter(opt => options.includes(opt));
+
+    if (trait.focusPool.length < Math.min(6, options.length)) {
+      const remaining = options.filter(opt => !trait.focusPool.includes(opt));
+      const sorted = [...remaining].sort((a, b) => combinedWeights[b] - combinedWeights[a]);
+
+      if (sorted[0] && trait.focusPool.length < 6) trait.focusPool.push(sorted[0]);
+      const rarest = sorted[sorted.length - 1];
+      if (rarest && !trait.focusPool.includes(rarest) && trait.focusPool.length < 6) {
+        trait.focusPool.push(rarest);
+      }
+
+      const rest = options.filter(opt => !trait.focusPool.includes(opt));
+      while (trait.focusPool.length < Math.min(6, options.length) && rest.length > 0) {
+        const idx = Math.floor(Math.random() * rest.length);
+        trait.focusPool.push(rest.splice(idx, 1)[0]);
+      }
     }
 
-    const chosen = options[Math.floor(Math.random() * options.length)];
-    trait.attempts += 1;
+    const candidates = trait.focusPool.length > 0 ? trait.focusPool : options;
+
+    // 5. Взвешенный выбор внутри пула (учитывает и крайности, и бонусы от других привычек)
+    const counts = candidates.map(c => combinedWeights[c]);
+    const maxC = Math.max(...counts);
+    const minC = Math.min(...counts);
+    const weightedBag = [];
+
+    candidates.forEach(c => {
+      const val = combinedWeights[c];
+      const extremeBonus = (val === maxC || val === minC) ? 1 : 0;
+      const weight = Math.max(1, Math.min(8, Math.round(val / Math.max(1, minC)) + extremeBonus));
+      for (let i = 0; i < weight; i++) weightedBag.push(c);
+    });
+
+    const chosen = weightedBag[Math.floor(Math.random() * weightedBag.length)];
     trait.history[chosen] = (trait.history[chosen] || 0) + 1;
 
     const currentCount = trait.history[chosen];
-    const otherCounts = options.filter(opt => opt !== chosen).map(opt => trait.history[opt] || 0);
+    const otherCounts = candidates.filter(opt => opt !== chosen).map(opt => trait.history[opt] || 0);
     const maxOther = otherCounts.length > 0 ? Math.max(...otherCounts) : 0;
 
-    if (currentCount >= this.state.threshold && (currentCount - maxOther) >= 2) {
-      trait.mode = 'dominant';
+    if (currentCount >= threshold && (currentCount - maxOther) >= lead) {
       trait.lockedValue = chosen;
-      this.recalculateGlobalMeta();
-      this.saveState();
-      return chosen;
-    }
-
-    if (trait.attempts >= this.state.threshold * 2) {
-      const roll = Math.random();
-      if (roll < 0.20) {
-        const rarest = this.pickLeastUsed(options, externalWeights || trait.history);
-        trait.mode = 'rare_love';
-        trait.lockedValue = rarest;
-        this.recalculateGlobalMeta();
-        this.saveState();
-        return rarest;
-      }
-      if (roll < 0.45) {
-        trait.mode = 'pure_chaos';
-        this.saveState();
-        return chosen;
-      }
+      trait.isForming = false;
     }
 
     this.saveState();
     return chosen;
-  }
-
-  pickLeastUsed(options, weightsMap) {
-    let minCount = Infinity;
-    let rarestCandidates = [];
-    options.forEach(opt => {
-      const count = weightsMap[opt] || 0;
-      if (count < minCount) {
-        minCount = count;
-        rarestCandidates = [opt];
-      } else if (count === minCount) {
-        rarestCandidates.push(opt);
-      }
-    });
-    return rarestCandidates[Math.floor(Math.random() * rarestCandidates.length)];
-  }
-
-    recalculateGlobalMeta() {
-    const allTraits = Object.values(this.state.traits);
-    const lockedTraits = allTraits.filter(t => t.mode === 'dominant' || t.mode === 'rare_love');
-    if (lockedTraits.length === 0) return;
-
-    this.state.timeSpeedMultiplier = Number((1.0 + lockedTraits.length * 0.15).toFixed(2));
-    const rareTraits = lockedTraits.filter(t => t.mode === 'rare_love');
-    if (lockedTraits.length >= 3 && (rareTraits.length / lockedTraits.length) >= 0.30) {
-      this.state.contrarianMode = true;
-    }
   }
 
   // === ВЕДУЩЕЕ КРЫЛО / СТОРОНА (ПРАВША / ЛЕВША / АМБИДЕКСТР) ===

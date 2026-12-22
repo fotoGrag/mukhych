@@ -46,6 +46,13 @@ const HANDEDNESS_LABELS = {
   'ambidextrous': 'Амбидекстр'
 };
 
+const LEARNING_LABELS = {
+  'high': 'Высокая (порог 4, отрыв 2, слотов 3)',
+  'medium': 'Средняя (порог 8, отрыв 3, слотов 2)',
+  'low': 'Низкая (порог 15, отрыв 5, слотов 2)'
+};
+
+
 const periodInput = document.getElementById('periodStartInput');
 const savedPeriod = localStorage.getItem('mukhych_period_start');
 
@@ -53,24 +60,24 @@ if (savedPeriod) {
   periodInput.value = savedPeriod;
 } else {
   // Ставим ровно сегодняшний день по часам телефона!
-  const todayStr = window.mukhychBrain.getLocalDateStr();
+  const todayStr = window.mukhychTime.getLocalDateStr()
   periodInput.value = todayStr;
   localStorage.setItem('mukhych_period_start', todayStr);
 }
 
 function renderBrainPanel() {
   const b = window.mukhychBrain.state;
-  const timeInfo = window.mukhychBrain.getInGameTimeInfo();
-  const pStats = window.mukhychBrain.getFormattedPlayerStats();
+  const t = window.mukhychTime;
+  const timeInfo = t.getInGameTimeInfo();
+  const pStats = t.getFormattedPlayerStats();
+  const periodInfo = t.getPeriodProgressInfo();
   const panel = document.getElementById('brainStatus');
 
-   panel.innerHTML = `
+  panel.innerHTML = `
     <div class="card brain-card">
       <strong>СОСТОЯНИЕ МОЗГА МУХЫЧА:</strong><br>
-      • Отношение: <b>${RELATION_LABELS[b.relationship] || b.relationship}</b><br>
-      • Ведущее крыло: <b>${HANDEDNESS_LABELS[b.handedness] || b.handedness}</b><br>
-      • Настроение: <b>${b.mood}</b> | Скорость времени: <b>x${b.timeSpeedMultiplier}</b><br>
-      • Тяга к редкому (30%+): <b>${b.contrarianMode ? 'АКТИВНА' : 'нет'}</b><br>
+      • Ведущее крыло: <b>${HANDEDNESS_LABELS[b.handedness] || b.handedness}</b> | Обучаемость: <b>${LEARNING_LABELS[b.learningSpeed] || b.learningSpeed}</b><br>
+      • Настроение: <b>${b.mood}</b> | Коэффициент сжатия мира: <b>x${periodInfo.multiplier}</b><br>
       • Память прошлого периода: <b>${b.canReadPastPeriods ? 'ОТКРЫТА' : 'заблокирована'}</b>
     </div>
     ${window.mukhychCharacter ? `
@@ -85,10 +92,9 @@ function renderBrainPanel() {
       • Обожает (до 2): <b>${window.mukhychCharacter.state.wordGroups.adore.join(', ') || 'пусто'}</b>
     </div>` : ''}
     <div class="card">
-
-      <strong>ВРЕМЯ МИРА И НАБЛЮДЕНИЕ ЗА ИГРОКОМ:</strong><br>
-      • Идёт <b>День ${pStats.dayNumber}</b> (старт: ${b.periodStart})<br>
-      • Внутриигровое время: <b>${timeInfo.timeStr}</b> (${timeInfo.dateStr})<br>
+      <strong>ВРЕМЯ МИРА (1:1) И СРОК ПЕРИОДА:</strong><br>
+      • Время (1:1 с телефоном): <b>${timeInfo.timeStr}</b> (${timeInfo.dateStr})<br>
+      • Идёт <b>День ${pStats.dayNumber}</b> из <b>${periodInfo.totalDays} дн.</b> (база: 180 дн. / x${periodInfo.multiplier}, осталось: <b>${periodInfo.remainingDays} дн.</b>)<br>
       • В игре сегодня: <b>${pStats.todayPlaytime}</b> | В среднем в день: <b>${pStats.avgPlaytime}</b><br>
       • Последний сон: <b>${pStats.lastSleepStr}</b><br>
       • Средний режим сна: <b>отбой ~${pStats.avgSleepStr} / подъём ~${pStats.avgWakeStr}</b>
@@ -96,13 +102,15 @@ function renderBrainPanel() {
   `;
 }
 
+
 document.getElementById('savePeriodBtn').addEventListener('click', async () => {
   // При нажатии "Новый период" принудительно ставим сегодняшнюю дату и синхронизируем часы с телефоном
-  const todayStr = window.mukhychBrain.getLocalDateStr();
+  const todayStr = window.mukhychTime.getLocalDateStr()
   periodInput.value = todayStr;
   localStorage.setItem('mukhych_period_start', todayStr);
   localStorage.removeItem('mukhych_bedroom_state');
-   window.mukhychBrain.state = window.mukhychBrain.loadState();
+  window.mukhychTime.resetForNewPeriod(todayStr);
+  window.mukhychBrain.state = window.mukhychBrain.loadState();
   if (window.mukhychCharacter) window.mukhychCharacter.resetForNewPeriod();
   await window.mukhychMemory.clearAllMemory();
   if (window.mukhychWorld) window.mukhychWorld.loadRoom('bedroom');
@@ -587,7 +595,6 @@ setInterval(() => GitHubVaultSync.syncNow(false), 3 * 60 * 1000);
 
     if (twTrait.lockedValue && isGarbageWord(twTrait.lockedValue)) {
       twTrait.lockedValue = null;
-      twTrait.mode = 'random';
       brainChanged = true;
     }
 
