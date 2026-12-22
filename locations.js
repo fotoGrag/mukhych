@@ -998,8 +998,13 @@ class MukhychWorld {
     const baseScale = p.minScale + depthFactor * (p.maxScale - p.minScale);
     const poseScaleMult = devTune ? devTune.scaleMult : (poseKey ? poseScalePresets[poseKey] : 1);
     const scale = baseScale * poseScaleMult;
+    const activeWalkFrames = this.mukhychSprites.walk[this.mukhych.direction] || [];
+    const activeWalkPath = this.mukhych.state === 'walking'
+      ? (activeWalkFrames[this.mukhych.animFrame % activeWalkFrames.length] || '')
+      : '';
+    const walkStepAnchorFix = activeWalkPath.includes('idle_back') ? (-1.4 * scale) : 0;
     const baseBottomFix = poseKey ? poseBottomPerScale[poseKey] * scale : 0;
-    const poseBottomFix = devTune ? (baseBottomFix + devTune.bottomFix) : baseBottomFix;
+    const poseBottomFix = (devTune ? (baseBottomFix + devTune.bottomFix) : baseBottomFix) + walkStepAnchorFix;
     const bottomPos = p.floorTopPercent - depthFactor * (p.floorTopPercent - p.floorBottomPercent) + surfaceLift + poseBottomFix;
     const perspectiveX = 50 + (this.mukhych.x - 50) * (0.55 + 0.45 * depthFactor);
 
