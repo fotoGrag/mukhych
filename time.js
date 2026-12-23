@@ -126,7 +126,7 @@ class MukhychTime {
     return this.state.dailySunShifts[key];
   }
 
-  // Естественный этап освещённости на улице (0 = день, 1 = сумерки 1, 2 = сумерки 2, 3 = ночь, 4 = глубокая ночь)
+  // Естественный этап освещённости на улице (0 = день, 1 = сумерки/рассвет 1, 2 = сумерки/рассвет 2, 3 = ночь, 4 = глубокая ночь)
   getNaturalLightStage() {
     const now = new Date();
     const dateStr = this.getLocalDateStr(now);
@@ -135,24 +135,36 @@ class MukhychTime {
 
     const deepNightStart = 1 * 60 + shift; // ~01:00 ± 10 мин (глубокая ночь)
     const deepNightEnd = 3 * 60 + shift;   // ~03:00 ± 10 мин (конец глубокой ночи)
-    const dawnMins = 6 * 60 + shift;       // ~06:00 ± 10 мин (светлеет)
-    const duskStart = 20 * 60 + shift;     // ~20:00 ± 10 мин (начинает темнеть)
-    const duskMid = duskStart + 12;        // +12 мин: второй этап потемнения
-    const nightStart = duskStart + 24;     // +24 мин: обычная ночь
+
+    // Постепенный рассвет (~06:00 ± 10 мин -> +12 мин -> +24 мин -> полный день)
+    const dawnStart = 6 * 60 + shift;
+    const dawnMid = dawnStart + 12;
+    const dayStart = dawnStart + 24;
+
+    // Постепенный закат (~20:00 ± 10 мин -> +12 мин -> +24 мин -> ночь)
+    const duskStart = 20 * 60 + shift;
+    const duskMid = duskStart + 12;
+    const nightStart = duskStart + 24;
 
     if (nowMins >= deepNightStart && nowMins < deepNightEnd) {
-      return { stage: 4, label: 'Глубокая ночь', shift, dateStr };
+      return { stage: 4, phase: 'deep_night', label: 'Глубокая ночь', shift, dateStr, nowMins, dawnStart, duskStart };
     }
-    if (nowMins >= dawnMins && nowMins < duskStart) {
-      return { stage: 0, label: 'День', shift, dateStr };
+    if (nowMins >= dawnStart && nowMins < dawnMid) {
+      return { stage: 2, phase: 'dawn_1', label: 'Рассвет (этап 1)', shift, dateStr, nowMins, dawnStart, duskStart };
+    }
+    if (nowMins >= dawnMid && nowMins < dayStart) {
+      return { stage: 1, phase: 'dawn_2', label: 'Рассвет (этап 2)', shift, dateStr, nowMins, dawnStart, duskStart };
+    }
+    if (nowMins >= dayStart && nowMins < duskStart) {
+      return { stage: 0, phase: 'day', label: 'День', shift, dateStr, nowMins, dawnStart, duskStart };
     }
     if (nowMins >= duskStart && nowMins < duskMid) {
-      return { stage: 1, label: 'Сумерки (этап 1)', shift, dateStr };
+      return { stage: 1, phase: 'dusk_1', label: 'Сумерки (этап 1)', shift, dateStr, nowMins, dawnStart, duskStart };
     }
     if (nowMins >= duskMid && nowMins < nightStart) {
-      return { stage: 2, label: 'Сумерки (этап 2)', shift, dateStr };
+      return { stage: 2, phase: 'dusk_2', label: 'Сумерки (этап 2)', shift, dateStr, nowMins, dawnStart, duskStart };
     }
-    return { stage: 3, label: 'Ночь', shift, dateStr };
+    return { stage: 3, phase: 'night', label: 'Ночь', shift, dateStr, nowMins, dawnStart, duskStart };
   }
 
   // Итоговое освещение спальни с учётом закрытых шторок (+2 этапа темноты) и лампочки

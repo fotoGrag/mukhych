@@ -117,9 +117,9 @@ const BedroomLocation = {
           liftPercent: cfg.surface.liftPercent + dyn.extraLift,
           customLift: (window.mukhychWorld?.mukhych?.state === 'lying')
             ? ((window.mukhychWorld?.mukhych?.lieSpot === 'backrest' ? 14.5 : (cfg.surface.lieLiftPercent ?? 9.5)) + dyn.extraLift)
-            : ((window.mukhychWorld?.mukhych?.sitSpot === 'backrest')
-                ? (24.0 + dyn.extraLift)
-                : (15.5 + dyn.extraLift)),
+            : (window.mukhychWorld?.mukhych?.state === 'sitting'
+                ? ((window.mukhychWorld?.mukhych?.sitSpot === 'backrest' ? 24.0 : 15.5) + dyn.extraLift)
+                : (cfg.surface.liftPercent + dyn.extraLift)),
           frontSitY: dyn.centerY,
           walkBounds: {
             minX: worldCenterX + cfg.surface.walkOffset.left,
@@ -307,11 +307,20 @@ const BedroomLocation = {
       return this.getSofaSeatTarget('cushions');
     }
 
-    // 2. Может лечь прямо на свободный пол в спальне (не ближе 16% от плинтуса, чтобы не залезал на стену)
-    if (!world.mukhych.onSurface && canLieNow && Math.random() < 0.12) {
+    // 2. Может лечь прямо на свободный пол в спальне (с проверкой, что он не обрежется нижним краем экрана)
+    if (!world.mukhych.onSurface && canLieNow && Math.random() < 0.05) {
       const marginX = 14;
       const minFloorY = world.mukhych.zone === 'back' ? 22 : 16;
+
+      // Считаем реальную экранную высоту спрайта в текущей точке, чтобы не торчала одна макушка снизу экрана
+      const p = world.mukhych.zone === 'back' ? this.backPerspective : this.perspective;
+      const depth = Math.max(0, Math.min(1.3, world.mukhych.y / 100));
+      const approxScale = (p.minScale + depth * (p.maxScale - p.minScale)) * 1.28;
+      const approxBottom = p.floorTopPercent - depth * (p.floorTopPercent - p.floorBottomPercent) - 16.5 * approxScale;
+      const isVisibleInViewport = approxBottom >= -18;
+
       const safeOnFloor =
+        isVisibleInViewport &&
         world.mukhych.y >= minFloorY &&
         world.mukhych.x >= 26 &&
         world.mukhych.x <= 74 &&
@@ -320,7 +329,7 @@ const BedroomLocation = {
 
       if (safeOnFloor) {
         world.mukhych.facing = Math.random() < 0.5 ? 1 : -1;
-        world.mukhych.lieCooldownUntil = now + 4 * 60 * 1000;
+        world.mukhych.lieCooldownUntil = now + 7 * 60 * 1000;
         world.startLying(this.getBedroomLieDurationMs(world));
         return null;
       }

@@ -12,7 +12,9 @@ class MukhychWorld {
       },
       emotions: {
         tilt: 'assets/emotions/idle%20front/idle_front_tilt.png',
-        tiltHand: 'assets/emotions/idle%20front/idle_front_tilt_hand.png'
+        tiltHand: 'assets/emotions/idle%20front/idle_front_tilt_hand.png',
+        interactSwitch: null,   // заглушка под будущий спрайт у выключателя
+        interactCurtains: null  // заглушка под будущий спрайт у штор
       },
       walk: {
         side: [
@@ -55,6 +57,13 @@ class MukhychWorld {
     this.footPadding = {
       x: 4.5,
       y: 3.5
+    };
+    // Точная компенсация по каждому кадру шага
+    this.walkStrideFix = {
+      frontLow: 0,
+      frontHigh: 0,
+      backSwing: -12.5,      // оставляем идеальную высоту ног на красной линии
+      backIdleScaleY: 0.94   // чуть прижимаем макушку стоячего кадра (0.96 = -4% высоты), чтобы не подскакивала
     };
 
     this.mukhych = {
@@ -580,19 +589,20 @@ class MukhychWorld {
 
     }
 
-    // 2. Если на поверхности мебели — ходим внутри её walkBounds (даже если мебель узкая)
-          if (this.mukhych.onSurface) {
-            const surfObj = this.getCurrentSurfaceObject();
-            if (surfObj && surfObj.surface) {
-              const wb = surfObj.surface.walkBounds;
-              this.mukhych.x = Math.max(wb.minX, Math.min(wb.maxX, nextX));
-              this.mukhych.y = Math.max(wb.minY, Math.min(wb.maxY, nextY));
-              this.syncSurfaceLocalFromWorld(surfObj);
-            } else {
-              this.mukhych.onSurface = false;
-              this.mukhych.surfaceId = null;
-            }
-          }
+    // 2. Если на поверхности мебели — ходим внутри её walkBounds
+    if (this.mukhych.onSurface) {
+      const surfObj = this.getCurrentSurfaceObject();
+      if (surfObj && surfObj.surface && surfObj.surface.walkBounds) {
+        const wb = surfObj.surface.walkBounds;
+        this.mukhych.state = 'walking';
+        this.mukhych.targetX = wb.minX + Math.random() * (wb.maxX - wb.minX);
+        this.mukhych.targetY = wb.minY + Math.random() * (wb.maxY - wb.minY);
+        return;
+      } else {
+        this.mukhych.onSurface = false;
+        this.mukhych.surfaceId = null;
+      }
+    }
 
     // 3. Обычная пауза на полу
     if (Math.random() < 0.4) {
@@ -603,13 +613,25 @@ class MukhychWorld {
     // 4. Переход между передним и задним планом
     const canSwitchZone = Date.now() > (this.mukhych.zoneSwitchCooldownUntil || 0);
     if (!this.mukhych.onSurface && canSwitchZone && Math.random() < 0.30) {
-      this.mukhych.state = 'walking';
-      this.mukhych.switchingZone = true;
-
-      const side = window.mukhychBrain
+      let side = window.mukhychBrain
         ? window.mukhychBrain.pickApproachSide(this.mukhych.x)
         : (Math.random() < 0.5 ? 'left' : 'right');
 
+      const otherSide = side === 'left' ? 'right' : 'left';
+
+      // Если выбранный край закрыт или в 1 стрелочке от перекрытия, а другой полностью чист — берём чистый край
+      if (
+        (this.isZoneExitBlockedByCamera(side) || this.isZoneExitNearlyBlockedByCamera(side)) &&
+        !this.isZoneExitBlockedByCamera(otherSide) &&
+        !this.isZoneExitNearlyBlockedByCamera(otherSide) &&
+        Math.random() < 0.75
+      ) {
+        side = otherSide;
+      }
+
+      this.mukhych.state = 'walking';
+      this.mukhych.switchingZone = true;
+      this.mukhych.pushingThroughExit = this.decidePushVsRethink(side, false);
       this.mukhych.switchSide = side;
       this.mukhych.targetX = side === 'left' ? -14 : 114;
       this.mukhych.targetY = 128;
@@ -618,8 +640,6 @@ class MukhychWorld {
 
     // 5. Случайная свободная точка на полу (вне любой мебели)
     this.mukhych.switchingZone = false;
-    this.mukhych.pathBlockCount = 0;
-    this.mukhych.maxBlockAttempts = null;
 
     const freePt = this.findFreeFloorPoint(this.mukhych.zone);
     this.mukhych.state = 'walking';
@@ -729,8 +749,9 @@ class MukhychWorld {
     }
   }
 
-  setEmotion(emotionKey, minDurationMs = 5000) {
+  setEmotion(emotionKey, minDurationMs = 5000, invertSide = false) {
     this.mukhych.activeEmotion = emotionKey;
+    this.mukhych.emotionInvertSide = Boolean(invertSide);
     this.mukhych.emotionHoldUntil = emotionKey ? (Date.now() + minDurationMs) : 0;
     this.renderSprite();
   }
@@ -739,17 +760,57 @@ class MukhychWorld {
     return Date.now() < (this.mukhych.emotionHoldUntil || 0);
   }
 
-  isZoneExitBlockedByCamera(side) {
+  isZoneExitBlockedByCamera(side, angleOverride = null) {
     if (this.isLookingBack || this.mukhych.zone === 'back') return false;
-    const depthFactor = Math.max(0, Math.min(1.3, this.mukhych.y / 100));
-    const perspectiveX = 50 + (this.mukhych.x - 50) * (0.55 + 0.45 * depthFactor);
-    const screenX = perspectiveX - this.cameraAngle * 0.375;
+    const angle = angleOverride !== null ? angleOverride : this.cameraAngle;
+    const exitWorldX = side === 'left' ? -14 : 114;
+    const exitDepth = 1.28;
+    const perspectiveX = 50 + (exitWorldX - 50) * (0.55 + 0.45 * exitDepth);
+    const screenX = perspectiveX - angle * 0.375;
     return (side === 'left' && screenX > -6) || (side === 'right' && screenX < 106);
   }
+
+  isZoneExitNearlyBlockedByCamera(side) {
+    if (this.isZoneExitBlockedByCamera(side)) return true;
+    const oneStepLeft = this.isZoneExitBlockedByCamera(side, this.cameraAngle - 35);
+    const oneStepRight = this.isZoneExitBlockedByCamera(side, this.cameraAngle + 35);
+    return oneStepLeft || oneStepRight;
+  }
+
+  // Берёт решение из модульной таблицы весов в story.js (лимит 1–3 перестроения)
+  decidePushVsRethink(side, isSuddenBlockOnMove = false) {
+    if (window.mukhychStory?.decideBlockedPathOnMove) {
+      return window.mukhychStory.decideBlockedPathOnMove(this, side) === 'proceed_to_exit';
+    }
+    return Math.random() < 0.75;
+  }
+
+  // Перевыбор маршрута (срабатывает редко и максимум 1–3 раза)
+  rethinkBlockedZoneSwitch(side) {
+    this.mukhych.zoneRethinkCount = (this.mukhych.zoneRethinkCount || 0) + 1;
+    const otherSide = side === 'left' ? 'right' : 'left';
+    const otherBlocked = this.isZoneExitBlockedByCamera(otherSide);
+
+    if (!otherBlocked) {
+      this.mukhych.switchSide = otherSide;
+      this.mukhych.targetX = otherSide === 'left' ? -14 : 114;
+      this.mukhych.targetY = 128;
+      return;
+    }
+
+    this.mukhych.switchingZone = false;
+    this.mukhych.switchSide = null;
+    this.mukhych.zoneSwitchCooldownUntil = Date.now() + 4500;
+
+    const freePt = this.findFreeFloorPoint(this.mukhych.zone);
+    this.mukhych.state = 'walking';
+    this.mukhych.targetX = freePt.x;
+    this.mukhych.targetY = freePt.y;
+  }
+
   startLoop() {
     let idleTick = 0;
     let stepDistanceAccum = 0;
-    const stepLength = 4.5;
 
     setInterval(() => {
       if (!this.currentRoom) return;
@@ -797,6 +858,27 @@ class MukhychWorld {
         const dx = this.mukhych.targetX - this.mukhych.x;
         const dy = this.mukhych.targetY - this.mukhych.y;
         const dist = Math.hypot(dx, dy);
+        // Если Мухыч уже идёт на выход, а игрок резко повернул камеру и перекрыл проход:
+        if (this.mukhych.switchingZone && dist >= 1.2) {
+          const side = this.mukhych.switchSide || (this.mukhych.targetX < 50 ? 'left' : 'right');
+          const isNowBlocked = this.isZoneExitBlockedByCamera(side);
+
+          // Проверяем один раз в момент, когда проход внезапно закрыли прямо перед носом
+          if (isNowBlocked && !this.mukhych.wasExitBlockedLastTick) {
+            const willPush = this.decidePushVsRethink(side, true);
+            this.mukhych.pushingThroughExit = willPush;
+            if (!willPush) {
+              this.mukhych.wasExitBlockedLastTick = false;
+              this.rethinkBlockedZoneSwitch(side);
+              this.renderSprite();
+              return;
+            }
+          }
+          this.mukhych.wasExitBlockedLastTick = isNowBlocked;
+        } else {
+          this.mukhych.wasExitBlockedLastTick = false;
+        }
+
 
         if (dist < 1.2) {
           if (this.mukhych.switchingZone) {
@@ -809,6 +891,8 @@ class MukhychWorld {
 
             this.mukhych.switchingZone = false;
             this.mukhych.switchSide = null;
+            this.mukhych.zoneRethinkCount = 0;
+            this.mukhych.maxZoneRethinks = null;
             this.mukhych.onSurface = false;
             this.mukhych.surfaceId = null;
             this.mukhych.zone = this.mukhych.zone === 'front' ? 'back' : 'front';
@@ -887,9 +971,10 @@ class MukhychWorld {
             this.mukhych.y = nextY;
           }
 
+          const currentStepLength = this.mukhych.direction === 'back' ? 2.6 : 4.5;
           stepDistanceAccum += Math.hypot(stepX, stepY);
-          if (stepDistanceAccum >= stepLength) {
-            stepDistanceAccum -= stepLength;
+          if (stepDistanceAccum >= currentStepLength) {
+            stepDistanceAccum -= currentStepLength;
             this.mukhych.animFrame++;
             this.renderSprite();
           }
@@ -941,6 +1026,16 @@ class MukhychWorld {
     if (!spriteEl || !this.currentRoom) return;
 
     if (!this.mukhych.zone) this.mukhych.zone = 'front';
+    // Страховка: если координаты сбились в NaN или улетели далеко за пределы комнаты — возвращаем на пол
+    if (!Number.isFinite(this.mukhych.x) || !Number.isFinite(this.mukhych.y) || Math.abs(this.mukhych.x) > 250 || Math.abs(this.mukhych.y) > 250) {
+      this.mukhych.x = 50;
+      this.mukhych.y = 55;
+      this.mukhych.onSurface = false;
+      this.mukhych.surfaceId = null;
+      this.mukhych.switchingZone = false;
+      this.mukhych.state = 'idle';
+    }
+
     const isVisibleInCurrentView = (this.mukhych.zone === 'back') === this.isLookingBack;
 
     if (!isVisibleInCurrentView || this.mukhych.state === 'hidden_behind' || this.mukhych.state === 'under_bed') {
@@ -995,16 +1090,14 @@ class MukhychWorld {
       sitting: 0,
       squat: 0
     };
+
+    const dir = this.mukhych.direction;
     const baseScale = p.minScale + depthFactor * (p.maxScale - p.minScale);
     const poseScaleMult = devTune ? devTune.scaleMult : (poseKey ? poseScalePresets[poseKey] : 1);
     const scale = baseScale * poseScaleMult;
-    const activeWalkFrames = this.mukhychSprites.walk[this.mukhych.direction] || [];
-    const activeWalkPath = this.mukhych.state === 'walking'
-      ? (activeWalkFrames[this.mukhych.animFrame % activeWalkFrames.length] || '')
-      : '';
-    const walkStepAnchorFix = activeWalkPath.includes('idle_back') ? (-1.4 * scale) : 0;
+
     const baseBottomFix = poseKey ? poseBottomPerScale[poseKey] * scale : 0;
-    const poseBottomFix = (devTune ? (baseBottomFix + devTune.bottomFix) : baseBottomFix) + walkStepAnchorFix;
+    const poseBottomFix = devTune ? (baseBottomFix + devTune.bottomFix) : baseBottomFix;
     const bottomPos = p.floorTopPercent - depthFactor * (p.floorTopPercent - p.floorBottomPercent) + surfaceLift + poseBottomFix;
     const perspectiveX = 50 + (this.mukhych.x - 50) * (0.55 + 0.45 * depthFactor);
 
@@ -1021,7 +1114,6 @@ class MukhychWorld {
 
     let frames = [];
     let forceFlipX = null;
-    const dir = this.mukhych.direction;
 
     if (this.mukhych.state === 'sitting') {
       this.mukhych.direction = 'front';
@@ -1039,13 +1131,11 @@ class MukhychWorld {
         if (emoPath) {
           frames = [emoPath];
           const hand = window.mukhychBrain?.state?.handedness || 'right';
-          if (hand === 'right') {
-            forceFlipX = -1;
-          } else if (hand === 'left') {
-            forceFlipX = 1;
-          } else {
-            forceFlipX = Math.random() < 0.5 ? -1 : 1;
+          let baseFlip = hand === 'right' ? -1 : (hand === 'left' ? 1 : (Math.random() < 0.5 ? -1 : 1));
+          if (this.mukhych.emotionInvertSide) {
+            baseFlip *= -1;
           }
+          forceFlipX = baseFlip;
         }
       }
       if (!frames.length) {
@@ -1072,7 +1162,22 @@ class MukhychWorld {
           ? this.mukhych.facing
           : 1;
 
-    spriteEl.style.transform = `translateX(-50%) scale(${scale * flipX}, ${scale})`;
+    let strideTranslateY = 0;
+    let strideScaleYMult = 1;
+    if (this.mukhych.state === 'walking' && (dir === 'front' || dir === 'back')) {
+      if (currentPath.includes('walk_back_')) {
+        strideTranslateY = this.walkStrideFix.backSwing;
+      } else if (dir === 'back' && currentPath.includes('idle_back')) {
+        strideScaleYMult = this.walkStrideFix.backIdleScaleY ?? 1;
+      } else if (currentPath.includes('walk_front_1') || currentPath.includes('walk_front_2')) {
+        strideTranslateY = this.walkStrideFix.frontLow;
+      } else if (currentPath.includes('walk_front_3') || currentPath.includes('walk_front_4')) {
+        strideTranslateY = this.walkStrideFix.frontHigh;
+      }
+    }
+
+    spriteEl.style.transform = `translate(-50%, ${-strideTranslateY}%) scale(${scale * flipX}, ${scale * strideScaleYMult})`;
+
 
     if (this.checkAsset(currentPath)) {
       spriteEl.classList.remove('placeholder-sprite');
