@@ -55,9 +55,10 @@ class MukhychWorld {
 
     // Запас под вынос ступни при шаге, чтобы нога не залезала на текстуру мебели
     this.footPadding = {
-      x: 4.5,
-      y: 3.5
+      x: 4.0,
+      y: 2.2
     };
+
     // Единая дистанция вытянутой руки для взаимодействия со всеми предметами во всех комнатах
     this.armReach = 6;
 
@@ -294,6 +295,78 @@ class MukhychWorld {
     return this.currentRoom.getFurnitureColliders(zone) || [];
   }
 
+  // Единая формула глубины слоёв (z-index) для персонажа и любой мебели во всех комнатах
+  getDepthZIndex(y) {
+    const depthFactor = Math.max(0, Math.min(1.3, (y ?? 0) / 100));
+    return Math.round(10 + depthFactor * 50);
+  }
+
+  // Универсальный сборщик коллайдера и поверхности для любой мебели в любой комнате
+  buildFurnitureCollider(room, id, cfg, status = 'in_room', customLiftOverride = null) {
+    if (!room || !cfg || status !== 'in_room') return null;
+
+    const off = this.getFurnitureOffset(id, room);
+    const centerX = cfg.x + off.dx;
+    const centerY = cfg.y + off.dy;
+    const depth = centerY / 100;
+    const perspectiveScale = 0.55 + 0.45 * Math.max(0, Math.min(1.3, depth));
+    const worldCenterX = 50 + (centerX - 50) / perspectiveScale;
+
+    const so = cfg.solidOffset || { leftWidth: 20, rightWidth: 20, backDepth: 8, frontDepth: 12 };
+    const frontEdgeY = centerY + so.frontDepth;
+    const p = cfg.side === 'back' ? (room.backPerspective || room.perspective) : room.perspective;
+    const bottomPct = p
+      ? (p.floorTopPercent - depth * (p.floorTopPercent - p.floorBottomPercent))
+      : 20;
+
+    const collider = {
+      id,
+      side: cfg.side || 'front',
+      centerX,
+      centerY,
+      bottomPct,
+      zIndex: this.getDepthZIndex(frontEdgeY),
+      solid: {
+        centerX: worldCenterX,
+        minX: worldCenterX - so.leftWidth,
+        maxX: worldCenterX + so.rightWidth,
+        minY: Math.max(0, centerY - so.backDepth),
+        maxY: frontEdgeY
+      }
+    };
+
+    if (cfg.screenCoverOffset) {
+      collider.screenCover = {
+        minX: centerX + (cfg.screenCoverOffset.left ?? -25),
+        maxX: centerX + (cfg.screenCoverOffset.right ?? 25),
+        bottomPct,
+        topPct: bottomPct + (cfg.screenCoverOffset.height ?? 45)
+      };
+    }
+
+    if (cfg.surface) {
+      const wo = cfg.surface.walkOffset || { left: -15, right: 15, back: -4, front: 3 };
+      const baseLift = cfg.surface.liftPercent || 0;
+      collider.surface = {
+        originX: worldCenterX,
+        originY: centerY,
+        rotationDeg: 0,
+        widthInBodyLengths: cfg.surface.widthInBodyLengths ?? 0,
+        liftPercent: baseLift,
+        customLift: customLiftOverride !== null ? customLiftOverride : baseLift,
+        frontSitY: centerY,
+        walkBounds: {
+          minX: worldCenterX + wo.left,
+          maxX: worldCenterX + wo.right,
+          minY: centerY + wo.back,
+          maxY: centerY + wo.front
+        }
+      };
+    }
+
+    return collider;
+  }
+
   isFloorPointBlocked(x, y, zone, usePadding = true) {
     const padX = usePadding ? this.footPadding.x : 0;
     const padY = usePadding ? this.footPadding.y : 0;
@@ -333,12 +406,12 @@ class MukhychWorld {
       ? (this.currentRoom.backWalkBounds || { minX: 20, maxX: 80, minY: 10, maxY: 90 })
       : (this.currentRoom.walkBounds || { minX: 14, maxX: 86, minY: 0, maxY: 100 });
 
-    const minX = Math.min(bounds.minX, Math.floor(startX), Math.floor(endX));
-    const maxX = Math.max(bounds.maxX + 6, Math.ceil(startX), Math.ceil(endX));
+    const minX = Math.min(4, bounds.minX, Math.floor(startX), Math.floor(endX));
+    const maxX = Math.max(96, bounds.maxX + 6, Math.ceil(startX), Math.ceil(endX));
     const minY = Math.min(bounds.minY, Math.floor(startY), Math.floor(endY));
     const maxY = Math.max(bounds.maxY, Math.ceil(startY), Math.ceil(endY));
 
-    const step = 4;
+    const step = 2;
     const cols = Math.max(2, Math.ceil((maxX - minX) / step) + 1);
     const rows = Math.max(2, Math.ceil((maxY - minY) / step) + 1);
 
@@ -711,7 +784,37 @@ class MukhychWorld {
     return { x: clampedX, y: clampedY };
   }
 
-  resolveInteractionApproach(targetX, targetY, zone) {
+  isObjectCoveredByFurniture(cfg, zone) {
+    if (!cfg || typeof cfg.objectScreenX !== 'number' || typeof cfg.objectScreenY !== 'number') return false;
+    const objBottomFromBottom = 100 - cfg.objectScreenY;
+    const objDepth = cfg.objectDepthY ?? 12;
+    const colliders = this.getActiveFurnitureColliders(zone);
+
+    for (const item of colliders) {
+      const cov = item.screenCover;
+      if (!cov) continue;
+
+      // Если между стеной (глубиной объекта) и задним краем мебели есть зазор >= 5 ед. — крыло пролезет
+      const wallGap = item.solid ? (item.solid.minY - objDepth) : 0;
+      if (wallGap >= 5) continue;
+
+      if (
+        cfg.objectScreenX >= cov.minX &&
+        cfg.objectScreenX <= cov.maxX &&
+        objBottomFromBottom >= cov.bottomPct &&
+        objBottomFromBottom <= cov.topPct
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  resolveInteractionApproach(targetX, targetY, zone, cfg = null) {
+    if (this.isObjectCoveredByFurniture(cfg, zone)) {
+      return { reachable: false, reason: 'covered' };
+    }
+
     const blocker = this.isFloorPointBlocked(targetX, targetY, zone, true);
     if (!blocker) {
       return { reachable: true, x: targetX, y: targetY, viaSurface: null };
@@ -723,9 +826,9 @@ class MukhychWorld {
       const onSurfX = Math.max(wb.minX, Math.min(wb.maxX, targetX));
       const onSurfY = Math.max(wb.minY, Math.min(wb.maxY, targetY));
 
-      // Проверяем, дотянется ли он с края поверхности мебели до самой цели
+      // Проверяем, дотянется ли он с края поверхности мебели до самой цели (строго в пределах длины руки)
       const reachFromSurface = Math.hypot(onSurfX - targetX, onSurfY - targetY);
-      if (reachFromSurface <= (this.armReach || 6) + 8) {
+      if (reachFromSurface <= (this.armReach || 6)) {
         const bounds = zone === 'back'
           ? (this.currentRoom.backWalkBounds || { minX: 20, maxX: 80, minY: 10, maxY: 90 })
           : (this.currentRoom.walkBounds || { minX: 14, maxX: 86, minY: 0, maxY: 100 });
@@ -761,6 +864,7 @@ class MukhychWorld {
     for (const off of offsets) {
       const cx = targetX + off.dx;
       const cy = targetY + off.dy;
+      if (Math.hypot(cx - targetX, cy - targetY) > r) continue;
       if (!this.isFloorPointBlocked(cx, cy, zone, true)) {
         const d = Math.hypot(cx - this.mukhych.x, cy - this.mukhych.y);
         if (d < bestDist) {
@@ -794,7 +898,7 @@ class MukhychWorld {
       }
     }
 
-    const plan = this.resolveInteractionApproach(targetPt.x, targetPt.y, zone);
+    const plan = this.resolveInteractionApproach(targetPt.x, targetPt.y, zone, cfg);
     if (!plan.reachable) {
       this.showSubtitle('[ЗАГЛУШКА: Мухыч видит, что проход полностью забаррикадирован]');
       return;
@@ -1468,10 +1572,11 @@ class MukhychWorld {
     spriteEl.style.left = `${perspectiveX + cameraShiftX}%`;
     spriteEl.style.bottom = `${bottomPos}%`;
 
-    let zIndex = Math.round(10 + depthFactor * 50);
+    let zIndex = this.getDepthZIndex(this.mukhych.y);
     if (surfObj && surfObj.zIndex) {
       zIndex = surfObj.zIndex + 5;
     }
+
     spriteEl.style.zIndex = zIndex;
     spriteEl.style.transformOrigin = 'bottom center';
 

@@ -209,13 +209,18 @@
     st.processLightingTask(w, room);
   });
 
-  addBtn('Диван: толкнуть (свободно)', () => {
+  addBtn('Диван: толкнуть вправо (dx +8)', () => {
     window.mukhychWorld?.moveFurnitureBy('sofa', 8, 0, 0);
+  });
+
+  addBtn('Диван: выдвинуть вперёд (dy +8)', () => {
+    window.mukhychWorld?.moveFurnitureBy('sofa', 0, 8, 0);
   });
 
   addBtn('Диван: вернуть в (0, 0, 0)', () => {
     window.mukhychWorld?.resetFurnitureOffsets('sofa');
   });
+
   addGroup('Реакции и проход');
   addBtn('Тест: наклон головы / рука', () => {
     const w = window.mukhychWorld;

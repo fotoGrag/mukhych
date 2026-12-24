@@ -31,7 +31,7 @@ const BedroomLocation = {
   backWalkBounds: {
     minX: 25,
     maxX: 75,
-    minY: 10,
+    minY: 14,
     maxY: 90
   },
 
@@ -45,19 +45,23 @@ const BedroomLocation = {
       width: '132vh',
       height: '66vh',
 
-      // Жёсткое основание на полу (симметрично по контуру картинки дивана при любом сдвиге)
       solidOffset: {
         leftWidth: 46,
         rightWidth: 46,
-        backDepth: 18,
-        frontDepth: 24
+        backDepth: 8,
+        frontDepth: 22
       },
 
-      // Свойства поверхности сверху (на подлокотники и подушки можно наступать, за края и в спинку — нет)
+      screenCoverOffset: {
+        left: -32,
+        right: 18,
+        height: 52
+      },
+
       surface: {
-        widthInBodyLengths: 1.35, // Подходит по росту для лежания (>= 1.0)
+        widthInBodyLengths: 1.35,
         liftPercent: 24.5,
-        lieLiftPercent: -13.0,      // Строго на подушках сиденья (спинка для лежания запрещена)
+        lieLiftPercent: -13.0,
         walkOffset: {
           left: -24,
           right: 24,
@@ -68,11 +72,13 @@ const BedroomLocation = {
     }
   },
 
+
   // Интерактивные точки этой комнаты (для универсального подхода из story.js)
   interactables: {
     curtains: {
       zone: 'front',
       objectScreenX: 29.8,
+      objectScreenY: 30,
       objectDepthY: 8,
       reachDist: 2.2,
       faceDir: 'back',
@@ -83,6 +89,7 @@ const BedroomLocation = {
     lightSwitch: {
       zone: 'back',
       objectScreenX: 84,
+      objectScreenY: 49,
       objectDepthY: 16,
       reachDist: 2.2,
       faceDir: 'side',
@@ -91,6 +98,7 @@ const BedroomLocation = {
       holdMs: 1500
     }
   },
+
 
   getInteractable(id) {
     return this.interactables?.[id] || null;
@@ -117,51 +125,30 @@ const BedroomLocation = {
 
   getFurnitureColliders(zone) {
     const result = [];
-    const sofaItem = this.state.items.find(i => i.id === 'sofa');
+    const w = window.mukhychWorld;
+    if (!w) return result;
 
-    if (sofaItem && sofaItem.status === 'in_room' && this.furnitureVisuals.sofa.side === zone) {
-      const cfg = this.furnitureVisuals.sofa;
-      const dyn = this.getSofaDynamicConfig();
-      const worldCenterX = this.screenXToWorldX(dyn.centerX, dyn.centerY);
-      const frontEdgeY = dyn.centerY + cfg.solidOffset.frontDepth;
-      const depth = dyn.centerY / 100;
+    for (const [id, cfg] of Object.entries(this.furnitureVisuals)) {
+      if (cfg.side !== zone) continue;
+      const itemState = this.state.items.find(i => i.id === id);
+      if (!itemState || itemState.status !== 'in_room') continue;
 
-      result.push({
-        id: 'sofa',
-        side: 'back',
-        zIndex: Math.round(10 + depth * 50),
-        solid: {
-          centerX: worldCenterX,
-          minX: worldCenterX - cfg.solidOffset.leftWidth,
-          maxX: worldCenterX + cfg.solidOffset.rightWidth,
-          minY: Math.max(0, dyn.centerY - cfg.solidOffset.backDepth),
-          maxY: frontEdgeY
-        },
-
-        surface: {
-          originX: worldCenterX,
-          originY: dyn.centerY,
-          rotationDeg: dyn.rot,
-          widthInBodyLengths: cfg.surface.widthInBodyLengths ?? 0,
-          liftPercent: cfg.surface.liftPercent + dyn.extraLift,
-          customLift: (window.mukhychWorld?.mukhych?.state === 'lying')
-            ? ((window.mukhychWorld?.mukhych?.lieSpot === 'backrest' ? 14.5 : (cfg.surface.lieLiftPercent ?? 9.5)) + dyn.extraLift)
-            : (window.mukhychWorld?.mukhych?.state === 'sitting'
-                ? ((window.mukhychWorld?.mukhych?.sitSpot === 'backrest' ? 24.0 : 15.5) + dyn.extraLift)
-                : (cfg.surface.liftPercent + dyn.extraLift)),
-          frontSitY: dyn.centerY,
-          walkBounds: {
-            minX: worldCenterX + cfg.surface.walkOffset.left,
-            maxX: worldCenterX + cfg.surface.walkOffset.right,
-            minY: dyn.centerY + cfg.surface.walkOffset.back,
-            maxY: dyn.centerY + cfg.surface.walkOffset.front
-          }
+      let customLift = null;
+      if (id === 'sofa' && cfg.surface) {
+        if (w.mukhych.state === 'lying') {
+          customLift = w.mukhych.lieSpot === 'backrest' ? 14.5 : (cfg.surface.lieLiftPercent ?? 9.5);
+        } else if (w.mukhych.state === 'sitting') {
+          customLift = w.mukhych.sitSpot === 'backrest' ? 24.0 : 15.5;
         }
-      });
+      }
+
+      const col = w.buildFurnitureCollider(this, id, cfg, itemState.status, customLift);
+      if (col) result.push(col);
     }
 
     return result;
   },
+
   getSofaSeatTarget(spot = 'cushions') {
     const sofaCollider = this.getFurnitureColliders('back').find(c => c.id === 'sofa');
     if (!sofaCollider) return { x: 40, y: 32 };
@@ -740,7 +727,7 @@ const BedroomLocation = {
     if (!propsContainer) {
       propsContainer = document.createElement('div');
       propsContainer.id = 'bedroomPropsLayer';
-      propsContainer.style.cssText = 'position:absolute; inset:0; pointer-events:none; z-index:5;';
+      propsContainer.style.cssText = 'position:absolute; inset:0; pointer-events:none;';
       roomLayer.appendChild(propsContainer);
     }
 
@@ -762,6 +749,9 @@ const BedroomLocation = {
         propsContainer.appendChild(sofaEl);
       }
 
+      const sofaCol = window.mukhychWorld?.buildFurnitureCollider(this, 'sofa', cfg, sofaItem.status);
+      const sofaZ = sofaCol ? sofaCol.zIndex : 37;
+
       sofaEl.style.cssText = [
         'position: absolute;',
         `left: ${dyn.centerX}%;`,
@@ -770,7 +760,7 @@ const BedroomLocation = {
         `height: ${cfg.height};`,
         'transform: translateX(-50%);',
         'transition: left 0.35s cubic-bezier(0.2, 1.4, 0.4, 1), bottom 0.35s ease, transform 0.35s ease;',
-        `z-index: ${Math.round(10 + depth * 50)};`,
+        `z-index: ${sofaZ};`,
         `display: ${sofaSideMatch ? 'flex' : 'none'};`,
         'align-items: flex-end;',
         'justify-content: center;'

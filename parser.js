@@ -448,6 +448,7 @@ const GitHubVaultSync = {
       this._unlockedToken = new TextDecoder().decode(plainBuf);
       return true;
     } catch (_) {
+      this._unlockedToken = '';
       return false;
     }
   },
