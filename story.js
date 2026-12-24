@@ -420,15 +420,24 @@ class MukhychStory {
     this.processLightingTask(world, bedroom);
   }
 
-  // Пошаговое выполнение выбранного действия (подойти -> заглушка спрайта / обычное стояние -> переключить)
+  // Пошаговое выполнение действия через универсальный метод подхода world.interactWithObject
   processLightingTask(world, bedroom) {
     const task = this.activeLightTask;
     if (!task) return;
-    if (Date.now() < (world.mukhych.emotionHoldUntil || 0)) return;
+
+    // Если Мухыч уже идёт к этому объекту — просто ждём завершения
+    if (world.mukhych.activeInteraction) return;
+
+    // Если подход уже запускался, но завершился или прервался — закрываем задачу
+    if (task.dispatched) {
+      this.activeLightTask = null;
+      this.lightingActionCooldownUntil = Date.now() + 45 * 1000;
+      return;
+    }
 
     const act = task.action;
+    task.dispatched = true;
 
-    // Просьба к игроку (без ходьбы)
     if (act === 'ask_player_switch') {
       this.waitingPlayerSwitch = true;
       this.say('[ЗАГЛУШКА: дружбан просит тебя включить свет на задней стене]', 5000);
@@ -437,82 +446,41 @@ class MukhychStory {
       return;
     }
 
-    // Действия со шторами (передний план, x: 31, y: 16)
     if (act === 'open_curtains' || act === 'close_curtains') {
-      if (world.mukhych.zone !== 'front') {
-        if (!world.mukhych.switchingZone) {
-          const side = window.mukhychBrain ? window.mukhychBrain.pickApproachSide(world.mukhych.x) : 'left';
-          world.mukhych.switchingZone = true;
-          world.mukhych.switchSide = side;
-          world.mukhych.state = 'walking';
-          world.mukhych.targetX = side === 'left' ? -14 : 114;
-          world.mukhych.targetY = 128;
-        }
+      const targetObj = bedroom.getInteractable?.('curtains');
+      if (!targetObj) {
+        this.activeLightTask = null;
         return;
       }
-
-      const distToWindow = Math.hypot(world.mukhych.x - 31, world.mukhych.y - 16);
-      if (distToWindow > 8) {
-        world.mukhych.state = 'walking';
-        world.mukhych.targetX = 31;
-        world.mukhych.targetY = 16;
-        return;
-      }
-
-      // Останавливается: если есть спрайт interactCurtains — ставит его, иначе обычное стояние (back)
-      world.mukhych.state = 'idle';
-      world.changeDirection('back');
-      if (world.mukhychSprites?.emotions?.interactCurtains) {
-        world.setEmotion('interactCurtains', 1600);
-      }
-
       const shouldClose = act === 'close_curtains';
-      bedroom.setCurtainsClosed(shouldClose, world);
-      this.say(shouldClose ? '[ЗАГЛУШКА: Мухыч задергивает шторы]' : '[ЗАГЛУШКА: Мухыч открывает шторы]', 3000);
-
-      world.mukhych.emotionHoldUntil = Date.now() + 1600;
-      this.activeLightTask = null;
-      this.lightingActionCooldownUntil = Date.now() + 60 * 1000;
+      world.interactWithObject({
+        ...targetObj,
+        onInteract: () => {
+          bedroom.setCurtainsClosed(shouldClose, world);
+          this.say(shouldClose ? '[ЗАГЛУШКА: Мухыч задергивает шторы]' : '[ЗАГЛУШКА: Мухыч открывает шторы]', 3000);
+          this.activeLightTask = null;
+          this.lightingActionCooldownUntil = Date.now() + 60 * 1000;
+        }
+      });
       return;
     }
 
-    // Действия с выключателем света (задний план, x: 74, y: 84)
     if (act === 'turn_light_on' || act === 'turn_light_off') {
-      if (world.mukhych.zone !== 'back') {
-        if (!world.mukhych.switchingZone) {
-          const side = window.mukhychBrain ? window.mukhychBrain.pickApproachSide(world.mukhych.x) : 'right';
-          world.mukhych.switchingZone = true;
-          world.mukhych.switchSide = side;
-          world.mukhych.state = 'walking';
-          world.mukhych.targetX = side === 'left' ? -14 : 114;
-          world.mukhych.targetY = 128;
-        }
+      const targetObj = bedroom.getInteractable?.('lightSwitch');
+      if (!targetObj) {
+        this.activeLightTask = null;
         return;
       }
-
-      const distToSwitch = Math.hypot(world.mukhych.x - 74, world.mukhych.y - 84);
-      if (distToSwitch > 8) {
-        world.mukhych.state = 'walking';
-        world.mukhych.targetX = 74;
-        world.mukhych.targetY = 84;
-        return;
-      }
-
-      // Останавливается у выключателя: если появится спрайт interactSwitch — применит, иначе обычное стояние (side)
-      world.mukhych.state = 'idle';
-      world.changeDirection('side', 1);
-      if (world.mukhychSprites?.emotions?.interactSwitch) {
-        world.setEmotion('interactSwitch', 1500);
-      }
-
       const shouldTurnOn = act === 'turn_light_on';
-      bedroom.setLightOn(shouldTurnOn, world, false);
-
-      world.mukhych.emotionHoldUntil = Date.now() + 1500;
-      this.activeLightTask = null;
-      this.lightingActionCooldownUntil = Date.now() + 60 * 1000;
+      world.interactWithObject({
+        ...targetObj,
+        onInteract: () => {
+          bedroom.setLightOn(shouldTurnOn, world, false);
+          this.activeLightTask = null;
+          this.lightingActionCooldownUntil = Date.now() + 60 * 1000;
+        }
+      });
     }
   }
 }
-
 window.mukhychStory = new MukhychStory();

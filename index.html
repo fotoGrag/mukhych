@@ -60,12 +60,30 @@
     </div>
   </div>
   <script>
-    (function loadGameInstantWithBackgroundUpdate() {
+    (async function loadGameAlwaysFresh() {
       const GH_USER = 'fotoGrag';
       const GH_REPO = 'mukhych';
 
-      // 1. Берём уже сохранённую версию (старт за 0 мс, без ожидания сети!)
       let versionTag = localStorage.getItem('mukhych_last_commit_sha') || 'v1';
+
+      // Быстро спрашиваем у GitHub последний коммит (таймаут 1.5 сек, чтобы не висеть в офлайне)
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 1500);
+        const apiBase = ['https://', 'api.', 'github.com', '/repos/'].join('');
+        const res = await fetch(`${apiBase}${GH_USER}/${GH_REPO}/commits/main?t=${Date.now()}`, {
+          cache: 'no-store',
+          signal: controller.signal
+        });
+        clearTimeout(timer);
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.sha) {
+            versionTag = data.sha.slice(0, 8);
+            localStorage.setItem('mukhych_last_commit_sha', versionTag);
+          }
+        }
+      } catch (_) {}
 
       const cssLink = document.querySelector('link[rel="stylesheet"]');
       if (cssLink) {
@@ -82,40 +100,21 @@
         'rooms/bedroom.js',
         'parser.js',
         'story.js',
-        // 'dev_console.js'
+        'dev_console.js'
       ];
 
-      // Грузим все скрипты ПАРАЛЛЕЛЬНО, но браузер выполнит их строго по порядку (async = false)
       scripts.forEach((src) => {
         const s = document.createElement('script');
         s.src = `${src}?v=${versionTag}`;
         s.async = false;
         document.body.appendChild(s);
       });
-
-      // 2. Тихо проверяем новый коммит на фоне (не снося кэш картинок assets/ и без двойной перезагрузки)
-      const controller = new AbortController();
-      setTimeout(() => controller.abort(), 3000);
-
-      const apiBase = ['https://', 'api.', 'github.com', '/repos/'].join('');
-      fetch(`${apiBase}${GH_USER}/${GH_REPO}/commits/main?t=${Date.now()}`, {
-        cache: 'no-store',
-        signal: controller.signal
-      })
-        .then(res => res.ok ? res.json() : null)
-        .then((data) => {
-          if (data && data.sha) {
-            const freshSha = data.sha.slice(0, 8);
-            if (freshSha !== versionTag) {
-              localStorage.setItem('mukhych_last_commit_sha', freshSha);
-            }
-          }
-        })
-        .catch(() => {});
     })();
 
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('sw.js').catch(() => {});
+      navigator.serviceWorker.register('sw.js').then((reg) => {
+        reg.update();
+      }).catch(() => {});
     }
 
     document.addEventListener('gesturestart', function(e) { e.preventDefault(); });

@@ -48,6 +48,10 @@
   }
 
   function resetLocks(w) {
+    w.cancelActiveInteraction?.();
+    if (window.mukhychStory) {
+      window.mukhychStory.activeLightTask = null;
+    }
     w.mukhych.isSittingDown = false;
     w.mukhych.pendingSitAfterStep = false;
     w.mukhych.approachingSofa = false;
@@ -178,48 +182,89 @@
   });
 
   addGroup('Свет, шторы и диван');
-  addBtn('Свет: вкл / выкл', () => {
+  addBtn('Свет: мгновенно вкл / выкл', () => {
     const room = window.mukhychWorld?.currentRoom;
     if (room) room.setLightOn(!room.state.lightOn, window.mukhychWorld, true);
   });
-  addBtn('Шторы: открыть / закрыть', () => {
+  addBtn('Шторы: мгновенно откр / закр', () => {
     const room = window.mukhychWorld?.currentRoom;
     if (room) room.setCurtainsClosed(!room.state.curtainsClosed, window.mukhychWorld);
   });
+  addBtn('Мухыч: подойти и дёрнуть шторы', () => {
+    const w = window.mukhychWorld;
+    const room = w?.currentRoom;
+    const st = window.mukhychStory;
+    if (!w || !room || !st) return;
+    resetLocks(w);
+    st.activeLightTask = { action: room.state.curtainsClosed ? 'open_curtains' : 'close_curtains' };
+    st.processLightingTask(w, room);
+  });
+  addBtn('Мухыч: подойти и щёлкнуть свет', () => {
+    const w = window.mukhychWorld;
+    const room = w?.currentRoom;
+    const st = window.mukhychStory;
+    if (!w || !room || !st) return;
+    resetLocks(w);
+    st.activeLightTask = { action: room.state.lightOn ? 'turn_light_off' : 'turn_light_on' };
+    st.processLightingTask(w, room);
+  });
 
   addBtn('Диван: толкнуть (свободно)', () => {
-    window.mukhychWorld?.moveFurnitureBy('sofa', 3, 2, -2);
+    window.mukhychWorld?.moveFurnitureBy('sofa', 8, 0, 0);
   });
+
   addBtn('Диван: вернуть в (0, 0, 0)', () => {
     window.mukhychWorld?.resetFurnitureOffsets('sofa');
   });
+  addGroup('Реакции и проход');
+  addBtn('Тест: наклон головы / рука', () => {
+    const w = window.mukhychWorld;
+    const st = window.mukhychStory;
+    if (!w || !st) return;
+    placeOnFloor(w, 'front', 50, 55);
+    const origRand = Math.random;
+    Math.random = () => 0.05;
+    st.playOptionalHeadTiltReaction(w, 850);
+    Math.random = origRand;
+  });
+  addBtn('Тест: проход перекрыт (слева)', () => {
+    const w = window.mukhychWorld;
+    const st = window.mukhychStory;
+    if (!w || !st) return;
+    placeOnFloor(w, 'front', 18, 85);
+    st.handleBlockedPath(w, 'left');
+  });
+  addBtn('Тест: проход перекрыт (справа)', () => {
+    const w = window.mukhychWorld;
+    const st = window.mukhychStory;
+    if (!w || !st) return;
+    placeOnFloor(w, 'front', 82, 85);
+    st.handleBlockedPath(w, 'right');
+  });
 
-  // === ТЕСТ ФАЗ ОСВЕЩЕНИЯ (переопределяет getNaturalLightStage только пока открыт dev_console.js) ===
+  // === ТЕСТ ФАЗ ОСВЕЩЕНИЯ (включая плавный рассвет и автореакцию Мухыча) ===
   const origGetNaturalLight = window.mukhychTime?.getNaturalLightStage?.bind(window.mukhychTime);
-  let forcedStage = null;
+  let forcedPreset = null;
 
   if (window.mukhychTime && origGetNaturalLight) {
     window.mukhychTime.getNaturalLightStage = function () {
       const real = origGetNaturalLight();
-      if (forcedStage === null) return real;
-      const labels = {
-        0: 'День',
-        1: 'Сумерки (этап 1)',
-        2: 'Сумерки (этап 2)',
-        3: 'Ночь',
-        4: 'Глубокая ночь'
-      };
+      if (!forcedPreset) return real;
       return {
-        stage: forcedStage,
-        label: labels[forcedStage] || 'Тест',
-        shift: real.shift,
-        dateStr: real.dateStr
+        ...real,
+        stage: forcedPreset.stage,
+        phase: forcedPreset.phase,
+        label: forcedPreset.label,
+        nowMins: forcedPreset.nowMins
       };
     };
   }
 
-  function applyLightStage(stageVal) {
-    forcedStage = stageVal;
+  function applyLightPreset(preset) {
+    forcedPreset = preset;
+    if (window.mukhychStory) {
+      window.mukhychStory.lightingActionCooldownUntil = 0;
+    }
     const room = window.mukhychWorld?.currentRoom;
     if (room && typeof room.updateRoomLighting === 'function') {
       room.updateRoomLighting();
@@ -227,12 +272,14 @@
   }
 
   addGroup('Фазы освещения');
-  addBtn('Реальное время (авто)', () => applyLightStage(null));
-  addBtn('День (stage 0)', () => applyLightStage(0));
-  addBtn('Сумерки 1 (stage 1)', () => applyLightStage(1));
-  addBtn('Сумерки 2 (stage 2)', () => applyLightStage(2));
-  addBtn('Ночь (stage 3)', () => applyLightStage(3));
-  addBtn('Глубокая ночь (stage 4)', () => applyLightStage(4));
+  addBtn('Реальное время (авто)', () => applyLightPreset(null));
+  addBtn('Рассвет 1 (утро, stage 2)', () => applyLightPreset({ stage: 2, phase: 'dawn_1', label: 'Рассвет (этап 1)', nowMins: 6 * 60 + 5 }));
+  addBtn('Рассвет 2 (утро, stage 1)', () => applyLightPreset({ stage: 1, phase: 'dawn_2', label: 'Рассвет (этап 2)', nowMins: 6 * 60 + 18 }));
+  addBtn('День (stage 0)', () => applyLightPreset({ stage: 0, phase: 'day', label: 'День', nowMins: 13 * 60 }));
+  addBtn('Сумерки 1 (вечер, stage 1)', () => applyLightPreset({ stage: 1, phase: 'dusk_1', label: 'Сумерки (этап 1)', nowMins: 20 * 60 + 5 }));
+  addBtn('Сумерки 2 (вечер, stage 2)', () => applyLightPreset({ stage: 2, phase: 'dusk_2', label: 'Сумерки (этап 2)', nowMins: 20 * 60 + 18 }));
+  addBtn('Ночь (stage 3)', () => applyLightPreset({ stage: 3, phase: 'night', label: 'Ночь', nowMins: 23 * 60 }));
+  addBtn('Глубокая ночь (stage 4)', () => applyLightPreset({ stage: 4, phase: 'deep_night', label: 'Глубокая ночь', nowMins: 2 * 60 }));
 
   // === ПОДСВЕТКА РАМОК КОЛЛАЙДЕРОВ И ПОВЕРХНОСТЕЙ ===
   let debugOverlay = null;
@@ -410,8 +457,6 @@
   panel.appendChild(poseReadout);
   refreshTuneUI();
 
-
   document.body.appendChild(btn);
   document.body.appendChild(panel);
 })();
-

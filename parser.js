@@ -393,21 +393,81 @@ ${data.parsedNotes.map(n => `<li><b>${n.name}</b> [${n.date}] — Камеры: 
 }
 
 renderBrainPanel();
-// === АВТОМАТИЧЕСКАЯ ФОНОВАЯ СИНХРОНИЗАЦИЯ С ПРИВАТНЫМ GITHUB ===
+// === АВТОМАТИЧЕСКАЯ ФОНОВАЯ СИНХРОНИЗАЦИЯ С ПРИВАТНЫМ GITHUB (С ШИФРОВАНИЕМ ТОКЕНА) ===
 
 const GitHubVaultSync = {
+  _unlockedToken: '',
+
+  async _deriveKey(pin, salt) {
+    const enc = new TextEncoder();
+    const keyMaterial = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(pin),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveKey']
+    );
+    return crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+      keyMaterial,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  },
+
+  async saveEncryptedToken(token, pin) {
+    const enc = new TextEncoder();
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await this._deriveKey(pin, salt);
+    const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(token.trim()));
+
+    const toB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+    localStorage.setItem('mukhych_gh_token_enc', JSON.stringify({
+      salt: toB64(salt),
+      iv: toB64(iv),
+      data: toB64(cipherBuf)
+    }));
+    localStorage.removeItem('mukhych_gh_token');
+    this._unlockedToken = token.trim();
+  },
+
+  async unlockToken(pin) {
+    const raw = localStorage.getItem('mukhych_gh_token_enc');
+    if (!raw || !pin) return false;
+    try {
+      const { salt, iv, data } = JSON.parse(raw);
+      const fromB64 = (str) => Uint8Array.from(atob(str), c => c.charCodeAt(0));
+      const key = await this._deriveKey(pin, fromB64(salt));
+      const plainBuf = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: fromB64(iv) },
+        key,
+        fromB64(data)
+      );
+      this._unlockedToken = new TextDecoder().decode(plainBuf);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  },
+
+  hasEncryptedToken() {
+    return Boolean(localStorage.getItem('mukhych_gh_token_enc'));
+  },
+
   getConfig() {
     return {
-      token: localStorage.getItem('mukhych_gh_token') || '',
+      token: this._unlockedToken,
       owner: localStorage.getItem('mukhych_gh_owner') || '',
       repo: localStorage.getItem('mukhych_gh_repo') || ''
     };
   },
 
-  setConfig(token, owner, repo) {
-    localStorage.setItem('mukhych_gh_token', token.trim());
+  async setConfig(token, owner, repo, pin) {
     localStorage.setItem('mukhych_gh_owner', owner.trim());
     localStorage.setItem('mukhych_gh_repo', repo.trim());
+    await this.saveEncryptedToken(token, pin);
   },
 
   decodeBase64UTF8(base64Str) {
@@ -421,7 +481,11 @@ const GitHubVaultSync = {
   async syncNow(showDebug = false) {
     const { token, owner, repo } = this.getConfig();
     if (!token || !owner || !repo) {
-      if (showDebug) alert('Токен, ник или репозиторий не заданы.');
+      if (showDebug) {
+        alert(this.hasEncryptedToken()
+          ? 'Токен зашифрован. Нажми «Разблокировать и скачать» и введи свой PIN.'
+          : 'Токен, ник или репозиторий не заданы.');
+      }
       return;
     }
 
@@ -438,7 +502,8 @@ const GitHubVaultSync = {
         const errData = await treeRes.json().catch(() => ({}));
         alert(`Ошибка GitHub (${treeRes.status}): ${errData.message || 'проверь токен/ник/репо'}`);
         if (treeRes.status === 401 || treeRes.status === 404) {
-          localStorage.removeItem('mukhych_gh_token');
+          this._unlockedToken = '';
+          localStorage.removeItem('mukhych_gh_token_enc');
           localStorage.removeItem('mukhych_gh_owner');
           localStorage.removeItem('mukhych_gh_repo');
         }
@@ -451,7 +516,6 @@ const GitHubVaultSync = {
       await window.mukhychMemory.init();
 
       const savedHashes = JSON.parse(localStorage.getItem('mukhych_gh_hashes') || '{}');
-      const neededImages = new Set();
       let hasUpdates = false;
       let loadedCount = 0;
 
@@ -495,7 +559,6 @@ const GitHubVaultSync = {
         }));
       }
 
-
       if (hasUpdates) {
         localStorage.setItem('mukhych_gh_hashes', JSON.stringify(savedHashes));
         await analyzeFromMemory([]);
@@ -508,56 +571,72 @@ const GitHubVaultSync = {
     }
   }
 };
-
-
 window.GitHubVaultSync = GitHubVaultSync;
 
-// Добавляем кнопку ручной синхронизации и сброса привязки прямо в тех. панель
+// Если от прошлого запуска остался старый открытый токен — сразу удаляем его из localStorage
+if (localStorage.getItem('mukhych_gh_token')) {
+  localStorage.removeItem('mukhych_gh_token');
+}
+
+// Добавляем кнопки ручной синхронизации, разблокировки PIN и сброса привязки в тех. панель
 const brainStatusEl = document.getElementById('brainStatus');
 if (brainStatusEl && !document.getElementById('manualGhSyncBtn')) {
   const syncControls = document.createElement('div');
   syncControls.className = 'controls';
   syncControls.innerHTML = `
     <strong>Синхронизация с приватным GitHub:</strong><br>
-    <button id="manualGhSyncBtn" type="button">Проверить и скачать заметки сейчас</button>
+    <button id="manualGhSyncBtn" type="button">Проверить и скачать заметки</button>
     <button id="resetGhConfigBtn" type="button" class="danger-btn">Сбросить токен/ник</button>
   `;
   brainStatusEl.parentNode.insertBefore(syncControls, brainStatusEl);
 
-  document.getElementById('manualGhSyncBtn').addEventListener('click', () => {
+  document.getElementById('manualGhSyncBtn').addEventListener('click', async () => {
+    if (!GitHubVaultSync.getConfig().token && GitHubVaultSync.hasEncryptedToken()) {
+      const pin = prompt('Введи PIN для разблокировки GitHub-токена:');
+      if (!pin) return;
+      const ok = await GitHubVaultSync.unlockToken(pin);
+      if (!ok) {
+        alert('Неверный PIN!');
+        return;
+      }
+    }
     GitHubVaultSync.syncNow(true);
   });
 
-    document.getElementById('resetGhConfigBtn').addEventListener('click', () => {
+  document.getElementById('resetGhConfigBtn').addEventListener('click', () => {
+    GitHubVaultSync._unlockedToken = '';
     localStorage.removeItem('mukhych_gh_token');
+    localStorage.removeItem('mukhych_gh_token_enc');
     localStorage.removeItem('mukhych_gh_owner');
     localStorage.removeItem('mukhych_gh_repo');
     localStorage.removeItem('mukhych_gh_hashes');
-    localStorage.removeItem('mukhych_gh_declined'); // Сбрасываем и отказ
-    alert('Привязка сброшена! Обнови страницу, чтобы ввести токен и репозиторий заново.');
+    localStorage.removeItem('mukhych_gh_declined');
+    alert('Привязка сброшена! Обнови страницу, чтобы ввести токен и PIN заново.');
   });
 }
 
-// Одноразовая привязка приватного репозитория на устройстве
+// Одноразовая привязка приватного репозитория на устройстве (с шифрованием по PIN)
 const isGhDeclined = localStorage.getItem('mukhych_gh_declined') === 'true';
 
-if (!GitHubVaultSync.getConfig().token && !isGhDeclined) {
+if (!GitHubVaultSync.hasEncryptedToken() && !isGhDeclined) {
   const token = prompt('Вставь GitHub токен для синхронизации Obsidian (или нажми Отмена):');
   if (token) {
     const owner = prompt('Введи свой ник на GitHub:');
     const repo = prompt('Введи название приватного репозитория:');
-    if (owner && repo) {
-      GitHubVaultSync.setConfig(token, owner, repo);
+    const pin = prompt('Придумай короткий PIN/пароль для шифрования токена:');
+    if (owner && repo && pin) {
+      GitHubVaultSync.setConfig(token, owner, repo, pin).then(() => {
+        GitHubVaultSync.syncNow(false);
+      });
     }
   } else {
-    // Пользователь нажал «Отмена» — запоминаем и больше не спрашиваем
     localStorage.setItem('mukhych_gh_declined', 'true');
   }
 }
 
-
 setTimeout(() => GitHubVaultSync.syncNow(false), 3000);
 setInterval(() => GitHubVaultSync.syncNow(false), 3 * 60 * 1000);
+
 
 // === АВТООЧИСТКА ТЕХНИЧЕСКОГО МУСОРА ИЗ УЖЕ СОХРАНЁННЫХ ЧЕРТ И ГРУПП ===
 (function purgeTechGarbageFromSavedState() {

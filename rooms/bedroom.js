@@ -45,12 +45,12 @@ const BedroomLocation = {
       width: '132vh',
       height: '66vh',
 
-      // Жёсткое основание на полу (нельзя проходить насквозь)
+      // Жёсткое основание на полу (симметрично по контуру картинки дивана при любом сдвиге)
       solidOffset: {
-        leftWidth: 50,
-        rightWidth: 58,
-        backDepth: 35,
-        frontDepth: 27
+        leftWidth: 46,
+        rightWidth: 46,
+        backDepth: 18,
+        frontDepth: 24
       },
 
       // Свойства поверхности сверху (на подлокотники и подушки можно наступать, за края и в спинку — нет)
@@ -59,13 +59,41 @@ const BedroomLocation = {
         liftPercent: 24.5,
         lieLiftPercent: -13.0,      // Строго на подушках сиденья (спинка для лежания запрещена)
         walkOffset: {
-          left: -20,
-          right: 22,
-          back: -5,
-          front: 2
+          left: -24,
+          right: 24,
+          back: -4,
+          front: 3
         }
       }
     }
+  },
+
+  // Интерактивные точки этой комнаты (для универсального подхода из story.js)
+  interactables: {
+    curtains: {
+      zone: 'front',
+      objectScreenX: 29.8,
+      objectDepthY: 8,
+      reachDist: 2.2,
+      faceDir: 'back',
+      facing: null,
+      emotion: 'interactCurtains',
+      holdMs: 1600
+    },
+    lightSwitch: {
+      zone: 'back',
+      objectScreenX: 84,
+      objectDepthY: 16,
+      reachDist: 2.2,
+      faceDir: 'side',
+      facing: -1,
+      emotion: 'interactSwitch',
+      holdMs: 1500
+    }
+  },
+
+  getInteractable(id) {
+    return this.interactables?.[id] || null;
   },
 
   screenXToWorldX(screenX, worldY) {
@@ -104,11 +132,12 @@ const BedroomLocation = {
         zIndex: Math.round(10 + depth * 50),
         solid: {
           centerX: worldCenterX,
-          minX: Math.max(0, worldCenterX - cfg.solidOffset.leftWidth),
+          minX: worldCenterX - cfg.solidOffset.leftWidth,
           maxX: worldCenterX + cfg.solidOffset.rightWidth,
           minY: Math.max(0, dyn.centerY - cfg.solidOffset.backDepth),
           maxY: frontEdgeY
         },
+
         surface: {
           originX: worldCenterX,
           originY: dyn.centerY,
@@ -739,7 +768,7 @@ const BedroomLocation = {
         `bottom: ${bottomPos}%;`,
         `width: ${cfg.width};`,
         `height: ${cfg.height};`,
-        `transform: translateX(-50%) rotate(${dyn.rot}deg);`,
+        'transform: translateX(-50%);',
         'transition: left 0.35s cubic-bezier(0.2, 1.4, 0.4, 1), bottom 0.35s ease, transform 0.35s ease;',
         `z-index: ${Math.round(10 + depth * 50)};`,
         `display: ${sofaSideMatch ? 'flex' : 'none'};`,
@@ -771,7 +800,8 @@ const BedroomLocation = {
           ? 'assets/bedroom/base%20Furniture/curtains_closed.png'
           : 'assets/bedroom/base%20Furniture/curtains_open.png');
 
-    curtainsEl.style.cssText = `position:absolute; left:29.8%; top:2.0%; width:46vh; height:56vh; transform:translateX(-50%); display:${!isBack ? 'flex' : 'none'}; align-items:flex-start; justify-content:center; pointer-events:none; z-index:6;`;
+    const curtainsX = this.interactables?.curtains?.objectScreenX ?? 29.8;
+    curtainsEl.style.cssText = `position:absolute; left:${curtainsX}%; top:2.0%; width:46vh; height:56vh; transform:translateX(-50%); display:${!isBack ? 'flex' : 'none'}; align-items:flex-start; justify-content:center; pointer-events:none; z-index:6;`;
 
     curtainsEl.innerHTML = (window.mukhychWorld && window.mukhychWorld.checkAsset(curtainsSprite))
       ? `<img src="${curtainsSprite}" style="width:100%; height:100%; object-fit:contain; object-position:top center;" alt="Шторы">`
@@ -794,7 +824,8 @@ const BedroomLocation = {
       ? 'assets/bedroom/base%20Furniture/lighton.png'
       : 'assets/bedroom/base%20Furniture/lightoff.png';
 
-    switchEl.style.cssText = `position:absolute; left:84%; top:44%; width:9vh; height:11vh; transform:translateX(-50%); pointer-events:auto; cursor:pointer; display:${isBack ? 'flex' : 'none'}; align-items:center; justify-content:center; z-index:45;`;
+    const switchX = this.interactables?.lightSwitch?.objectScreenX ?? 84;
+    switchEl.style.cssText = `position:absolute; left:${switchX}%; top:44%; width:9vh; height:11vh; transform:translateX(-50%); pointer-events:auto; cursor:pointer; display:${isBack ? 'flex' : 'none'}; align-items:center; justify-content:center; z-index:4;`;
     if (window.mukhychWorld && window.mukhychWorld.checkAsset(switchSprite)) {
       switchEl.innerHTML = `<img src="${switchSprite}" style="width:100%; height:100%; object-fit:contain;" alt="Выключатель">`;
     } else {
