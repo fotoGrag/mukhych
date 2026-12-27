@@ -56,6 +56,7 @@
     w.mukhych.pendingSitAfterStep = false;
     w.mukhych.approachingSofa = false;
     w.mukhych.descendingSurface = false;
+    w.mukhych.descendingFromZ = null;
     w.mukhych.descendingMode = null;
     w.mukhych.switchingZone = false;
     w.mukhych.emotionHoldUntil = 0;
@@ -332,19 +333,26 @@
     items.forEach((item) => {
       if (item.solid) {
         const s = item.solid;
-        const p1 = worldToScreenPoint(w, s.minX, s.minY);
-        const p2 = worldToScreenPoint(w, s.maxX, s.maxY);
-        debugOverlay.appendChild(
-          makeBox(
-            Math.min(p1.left, p2.left),
-            Math.min(p1.bottom, p2.bottom),
-            Math.max(p1.left, p2.left),
-            Math.max(p1.bottom, p2.bottom),
-            '2px solid #ff4d4d',
-            'rgba(255, 77, 77, 0.16)',
-            `${item.id}: solid`
-          )
-        );
+        const pBL = worldToScreenPoint(w, s.frontMinX ?? s.minX, s.maxY);
+        const pBR = worldToScreenPoint(w, s.frontMaxX ?? s.maxX, s.maxY);
+        const pTL = worldToScreenPoint(w, s.backMinX ?? (s.minX + (s.sideBevel || 0)), s.minY);
+        const pTR = worldToScreenPoint(w, s.backMaxX ?? (s.maxX - (s.sideBevel || 0)), s.minY);
+
+        const left = Math.min(pBL.left, pBR.left, pTL.left, pTR.left);
+        const right = Math.max(pBL.left, pBR.left, pTL.left, pTR.left);
+        const bottom = Math.min(pBL.bottom, pBR.bottom, pTL.bottom, pTR.bottom);
+        const top = Math.max(pBL.bottom, pBR.bottom, pTL.bottom, pTR.bottom);
+
+        const bounds = w.getZoneWalkBounds ? w.getZoneWalkBounds(zone) : { minY: 0 };
+        const behindOpen = s.allowPassBehind !== false && (s.minY - bounds.minY) >= 8;
+        const label = `${item.id}: solid [y:${Math.round(s.minY)}..${Math.round(s.maxY)}] ${behindOpen ? 'сзади:проход' : 'сзади:стена'}`;
+
+        const box = makeBox(left, bottom, right, top, '2px solid #ff4d4d', 'rgba(255, 77, 77, 0.18)', label);
+        const bw = Math.max(0.001, right - left);
+        const bh = Math.max(0.001, top - bottom);
+        const pct = (pt) => `${(((pt.left - left) / bw) * 100).toFixed(1)}% ${(100 - ((pt.bottom - bottom) / bh) * 100).toFixed(1)}%`;
+        box.style.clipPath = `polygon(${pct(pTL)}, ${pct(pTR)}, ${pct(pBR)}, ${pct(pBL)})`;
+        debugOverlay.appendChild(box);
 
         const e1 = worldToScreenPoint(w, s.minX - padX, s.minY - padY);
         const e2 = worldToScreenPoint(w, s.maxX + padX, s.maxY + padY);

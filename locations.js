@@ -54,10 +54,7 @@ class MukhychWorld {
     };
 
     // Запас под вынос ступни при шаге, чтобы нога не залезала на текстуру мебели
-    this.footPadding = {
-      x: 4.0,
-      y: 2.2
-    };
+    this.footPadding = { x: 7.5, y: 3.5 };
 
     // Единая дистанция вытянутой руки для взаимодействия со всеми предметами во всех комнатах
     this.armReach = 6;
@@ -308,13 +305,52 @@ class MukhychWorld {
     const off = this.getFurnitureOffset(id, room);
     const centerX = cfg.x + off.dx;
     const centerY = cfg.y + off.dy;
-    const depth = centerY / 100;
-    const perspectiveScale = 0.55 + 0.45 * Math.max(0, Math.min(1.3, depth));
-    const worldCenterX = 50 + (centerX - 50) / perspectiveScale;
-
     const so = cfg.solidOffset || { leftWidth: 20, rightWidth: 20, backDepth: 8, frontDepth: 12 };
-    const frontEdgeY = centerY + so.frontDepth;
+
     const p = cfg.side === 'back' ? (room.backPerspective || room.perspective) : room.perspective;
+    const depth = Math.max(0, Math.min(1.3, centerY / 100));
+    const baseDepth = Math.max(0, Math.min(1.3, (cfg.y ?? centerY) / 100));
+
+    // Относительный масштаб мебели в перспективе мира (в исходной позиции = 1.0, ближе к экрану — растёт синхронно с Мухычем)
+    const minS = p?.minScale ?? 1.0;
+    const maxS = p?.maxScale ?? 3.1;
+    const baseCharScale = minS + baseDepth * (maxS - minS);
+    const curCharScale = minS + depth * (maxS - minS);
+    const visualScale = baseCharScale > 0 ? (curCharScale / baseCharScale) : 1;
+
+    const scaledFrontDepth = so.frontDepth * visualScale;
+    const scaledBackDepth = so.backDepth;
+    const frontEdgeY = centerY + scaledFrontDepth;
+    const backEdgeY = Math.max(0, centerY - scaledBackDepth);
+
+    const frontScale = 0.55 + 0.45 * Math.max(0, Math.min(1.3, frontEdgeY / 100));
+    const backScale = 0.55 + 0.45 * Math.max(0, Math.min(1.3, backEdgeY / 100));
+    const surfaceScale = 0.55 + 0.45 * depth;
+
+    const aspect = (typeof window !== 'undefined' && window.innerWidth > 0)
+      ? (window.innerHeight / window.innerWidth)
+      : 0.5625;
+    let halfVisualW = null;
+    if (typeof cfg.width === 'string' && cfg.width.endsWith('vh')) {
+      const vhVal = parseFloat(cfg.width);
+      if (Number.isFinite(vhVal)) halfVisualW = (vhVal * aspect) / 2;
+    }
+
+    const screenRatio = ((halfVisualW !== null) ? (aspect / 0.5625) : 1) * visualScale;
+    const screenLeftW = so.leftWidth * screenRatio;
+    const screenRightW = so.rightWidth * screenRatio;
+    const bevel = (so.sideBevel ?? 0) * visualScale;
+
+    const frontWorldCenterX = 50 + (centerX - 50) / frontScale;
+    const backWorldCenterX = 50 + (centerX - 50) / backScale;
+    const surfaceWorldCenterX = 50 + (centerX - 50) / surfaceScale;
+    const surfaceRatioScale = screenRatio / surfaceScale;
+
+    const frontMinX = frontWorldCenterX - screenLeftW / frontScale;
+    const frontMaxX = frontWorldCenterX + screenRightW / frontScale;
+    const backMinX = backWorldCenterX - (screenLeftW - bevel) / backScale;
+    const backMaxX = backWorldCenterX + (screenRightW - bevel) / backScale;
+
     const bottomPct = p
       ? (p.floorTopPercent - depth * (p.floorTopPercent - p.floorBottomPercent))
       : 20;
@@ -324,42 +360,50 @@ class MukhychWorld {
       side: cfg.side || 'front',
       centerX,
       centerY,
+      visualScale,
       bottomPct,
       zIndex: this.getDepthZIndex(frontEdgeY),
       solid: {
-        centerX: worldCenterX,
-        minX: worldCenterX - so.leftWidth,
-        maxX: worldCenterX + so.rightWidth,
-        minY: Math.max(0, centerY - so.backDepth),
-        maxY: frontEdgeY
+        centerX: surfaceWorldCenterX,
+        minX: Math.min(frontMinX, backMinX),
+        maxX: Math.max(frontMaxX, backMaxX),
+        frontMinX,
+        frontMaxX,
+        backMinX,
+        backMaxX,
+        minY: backEdgeY,
+        maxY: frontEdgeY,
+        sideBevel: bevel,
+        allowPassBehind: cfg.allowPassBehind !== false
       }
     };
 
     if (cfg.screenCoverOffset) {
       collider.screenCover = {
-        minX: centerX + (cfg.screenCoverOffset.left ?? -25),
-        maxX: centerX + (cfg.screenCoverOffset.right ?? 25),
+        minX: centerX + (cfg.screenCoverOffset.left ?? -25) * visualScale,
+        maxX: centerX + (cfg.screenCoverOffset.right ?? 25) * visualScale,
         bottomPct,
-        topPct: bottomPct + (cfg.screenCoverOffset.height ?? 45)
+        topPct: bottomPct + (cfg.screenCoverOffset.height ?? 45) * visualScale
       };
     }
 
     if (cfg.surface) {
       const wo = cfg.surface.walkOffset || { left: -15, right: 15, back: -4, front: 3 };
-      const baseLift = cfg.surface.liftPercent || 0;
+      const baseLift = (cfg.surface.liftPercent || 0) * visualScale;
+      const effectiveLift = customLiftOverride !== null ? (customLiftOverride * visualScale) : baseLift;
       collider.surface = {
-        originX: worldCenterX,
+        originX: surfaceWorldCenterX,
         originY: centerY,
         rotationDeg: 0,
         widthInBodyLengths: cfg.surface.widthInBodyLengths ?? 0,
         liftPercent: baseLift,
-        customLift: customLiftOverride !== null ? customLiftOverride : baseLift,
+        customLift: effectiveLift,
         frontSitY: centerY,
         walkBounds: {
-          minX: worldCenterX + wo.left,
-          maxX: worldCenterX + wo.right,
-          minY: centerY + wo.back,
-          maxY: centerY + wo.front
+          minX: surfaceWorldCenterX + wo.left * surfaceRatioScale,
+          maxX: surfaceWorldCenterX + wo.right * surfaceRatioScale,
+          minY: centerY + wo.back * visualScale,
+          maxY: centerY + wo.front * visualScale
         }
       };
     }
@@ -367,21 +411,47 @@ class MukhychWorld {
     return collider;
   }
 
+  getZoneWalkBounds(zone) {
+    if (!this.currentRoom) return { minX: 14, maxX: 86, minY: 0, maxY: 100 };
+    return zone === 'back'
+      ? (this.currentRoom.backWalkBounds || { minX: 20, maxX: 80, minY: 10, maxY: 90 })
+      : (this.currentRoom.walkBounds || { minX: 14, maxX: 86, minY: 0, maxY: 100 });
+  }
+
   isFloorPointBlocked(x, y, zone, usePadding = true) {
-    const padX = usePadding ? this.footPadding.x : 0;
-    const padY = usePadding ? this.footPadding.y : 0;
+    const depthScale = 0.55 + 0.45 * Math.max(0, Math.min(1.3, y / 100));
+    const padX = usePadding ? (this.footPadding.x / depthScale) : 0;
+    const padY = usePadding ? (this.footPadding.y / depthScale) : 0;
+    const bounds = this.getZoneWalkBounds(zone);
     const colliders = this.getActiveFurnitureColliders(zone);
+    const minPassGapBehind = 8.0;
 
     for (const item of colliders) {
       const b = item.solid;
       if (!b) continue;
-      if (
-        x >= (b.minX - padX) &&
-        x <= (b.maxX + padX) &&
-        y >= (b.minY - padY) &&
-        y <= (b.maxY + padY)
-      ) {
-        return item;
+
+      const extMinY = b.minY - padY;
+      const extMaxY = b.maxY + padY;
+      if (y < extMinY || y > extMaxY) continue;
+
+      const spanY = Math.max(0.001, extMaxY - extMinY);
+      const tDepth = Math.max(0, Math.min(1, (y - extMinY) / spanY));
+      const fMin = b.frontMinX ?? b.minX;
+      const fMax = b.frontMaxX ?? b.maxX;
+      const bMin = b.backMinX ?? (b.minX + (b.sideBevel || 0));
+      const bMax = b.backMaxX ?? (b.maxX - (b.sideBevel || 0));
+
+      const interpMinX = bMin + (fMin - bMin) * tDepth;
+      const interpMaxX = bMax + (fMax - bMax) * tDepth;
+
+      const effMinX = interpMinX - padX;
+      const effMaxX = interpMaxX + padX;
+
+      if (x >= effMinX && x <= effMaxX) return item;
+
+      if (y <= (b.minY + 1.5) && x >= (b.minX - padX) && x <= (b.maxX + padX)) {
+        const behindGap = b.minY - bounds.minY;
+        if (!b.allowPassBehind || behindGap < minPassGapBehind) return item;
       }
     }
     return null;
@@ -398,6 +468,85 @@ class MukhychWorld {
     }
     return null;
   }
+  planSurfaceDescend(surfObj) {
+    if (!surfObj || !surfObj.solid) return null;
+    const sb = surfObj.solid;
+    const wb = surfObj.surface?.walkBounds || sb;
+    const bounds = this.getZoneWalkBounds(this.mukhych.zone);
+    const padX = this.footPadding.x + 2.0;
+    const padY = this.footPadding.y + 2.5;
+    const candidates = [];
+
+    const frontY = Math.min(bounds.maxY, sb.maxY + padY);
+    const frontX = Math.max(wb.minX, Math.min(wb.maxX, this.mukhych.x));
+    if (!this.isFloorPointBlocked(frontX, frontY, this.mukhych.zone, true)) {
+      candidates.push({
+        side: 'front', edgeX: frontX, edgeY: wb.maxY, floorX: frontX, floorY: frontY,
+        dist: Math.hypot(this.mukhych.x - frontX, this.mukhych.y - wb.maxY)
+      });
+    }
+
+    const sideExitY = wb.maxY;
+    const leftX = sb.minX - padX;
+    if (leftX >= bounds.minX && !this.isFloorPointBlocked(leftX, sideExitY, this.mukhych.zone, true)) {
+      candidates.push({
+        side: 'left', edgeX: wb.minX, edgeY: sideExitY, floorX: leftX, floorY: sideExitY,
+        dist: Math.hypot(this.mukhych.x - wb.minX, this.mukhych.y - sideExitY) + 3
+      });
+    }
+
+    const rightX = sb.maxX + padX;
+    if (rightX <= bounds.maxX && !this.isFloorPointBlocked(rightX, sideExitY, this.mukhych.zone, true)) {
+      candidates.push({
+        side: 'right', edgeX: wb.maxX, edgeY: sideExitY, floorX: rightX, floorY: sideExitY,
+        dist: Math.hypot(this.mukhych.x - wb.maxX, this.mukhych.y - sideExitY) + 3
+      });
+    }
+
+    if (candidates.length === 0) {
+      return {
+        side: 'front', edgeX: sb.centerX, edgeY: wb.maxY,
+        floorX: sb.centerX, floorY: Math.min(bounds.maxY, sb.maxY + padY)
+      };
+    }
+
+    candidates.sort((a, b) => a.dist - b.dist);
+    return candidates[0];
+  }
+  // Универсальный шаг ИИ на любой поверхности (диван, кровать, стол) для всех комнат
+  handleSurfaceStep(stayChance = 0.72) {
+    if (!this.mukhych.onSurface) return null;
+
+    const surfObj = this.getActiveSurfaceObject();
+    if (!surfObj || !surfObj.surface) {
+      this.mukhych.onSurface = false;
+      this.mukhych.surfaceId = null;
+      return null;
+    }
+
+    const wb = surfObj.surface.walkBounds;
+    if (Math.random() < stayChance) {
+      return {
+        x: wb.minX + Math.random() * (wb.maxX - wb.minX),
+        y: wb.minY + Math.random() * (wb.maxY - wb.minY)
+      };
+    }
+
+    const plan = this.planSurfaceDescend(surfObj);
+    if (!plan) {
+      this.mukhych.onSurface = false;
+      this.mukhych.surfaceId = null;
+      return null;
+    }
+
+    this.mukhych.onSurface = false;
+    this.mukhych.surfaceId = null;
+    this.mukhych.descendingSurface = true;
+    this.mukhych.descendingFromZ = surfObj.zIndex || this.getDepthZIndex(surfObj.solid.maxY);
+    this.mukhych.waypoints = [{ x: plan.floorX, y: plan.floorY }];
+    return { x: plan.edgeX, y: plan.edgeY };
+  }
+
   findPathAroundFurniture(startX, startY, endX, endY, zone) {
     const hit = this.isStepBlocked(startX, startY, endX, endY, zone);
     if (!hit) return [{ x: endX, y: endY }];
@@ -483,9 +632,10 @@ class MukhychWorld {
       }
     }
 
-    const finalCell = foundKey ? endCell : bestFallback;
+    if (!foundKey) return null;
+
     const rawPath = [];
-    let trace = finalCell;
+    let trace = endCell;
     while (trace) {
       rawPath.unshift(toWorld(trace.c, trace.r));
       trace = cameFrom.get(key(trace.c, trace.r));
@@ -513,15 +663,23 @@ class MukhychWorld {
       this.mukhych.state = 'walking';
       this.mukhych.targetX = destX;
       this.mukhych.targetY = destY;
-      return;
+      return true;
     }
 
     const path = this.findPathAroundFurniture(this.mukhych.x, this.mukhych.y, destX, destY, this.mukhych.zone);
+    if (!path || path.length === 0) {
+      this.mukhych.waypoints = [];
+      this.mukhych.state = 'idle';
+      this.renderSprite();
+      return false;
+    }
+
     const first = path.shift();
     this.mukhych.waypoints = path;
     this.mukhych.state = 'walking';
     this.mukhych.targetX = first.x;
     this.mukhych.targetY = first.y;
+    return true;
   }
 
   // Проверка, подходит ли мебель по ширине для лежания (1.0 = полный рост; на будущее <= 0.5 для позы до таза)
@@ -943,16 +1101,19 @@ class MukhychWorld {
       this.renderSprite();
     }
 
-    // Если сейчас на другой мебели — сначала слезаем с неё
+    // Если сейчас на другой мебели — сначала слезаем с неё по свободному краю
     if (this.mukhych.onSurface && (!task.viaSurface || this.mukhych.surfaceId !== task.viaSurface.surfaceId)) {
       const surfObj = this.getCurrentSurfaceObject();
+      const plan = surfObj ? this.planSurfaceDescend(surfObj) : null;
       this.mukhych.onSurface = false;
       this.mukhych.surfaceId = null;
       this.mukhych.descendingSurface = true;
-      if (surfObj && surfObj.solid) {
+      this.mukhych.descendingFromZ = surfObj?.zIndex || null;
+      if (plan) {
         this.mukhych.state = 'walking';
-        this.mukhych.targetX = surfObj.solid.centerX;
-        this.mukhych.targetY = Math.min(88, surfObj.solid.maxY + this.footPadding.y + 4);
+        this.mukhych.waypoints = [{ x: plan.floorX, y: plan.floorY }];
+        this.mukhych.targetX = plan.edgeX;
+        this.mukhych.targetY = plan.edgeY;
       }
       return true;
     }
@@ -963,14 +1124,21 @@ class MukhychWorld {
           this.cancelActiveInteraction();
           return false;
         }
-        const side = window.mukhychBrain
+        let side = window.mukhychBrain
           ? window.mukhychBrain.pickApproachSide(this.mukhych.x)
           : (Math.random() < 0.5 ? 'left' : 'right');
-        this.mukhych.switchingZone = true;
-        this.mukhych.switchSide = side;
-        this.mukhych.state = 'walking';
-        this.mukhych.targetX = side === 'left' ? -14 : 114;
-        this.mukhych.targetY = 128;
+        const otherSide = side === 'left' ? 'right' : 'left';
+
+        if (this.isZoneExitBlockedByFurniture(side, this.mukhych.zone)) {
+          if (!this.isZoneExitBlockedByFurniture(otherSide, this.mukhych.zone)) {
+            side = otherSide;
+          } else {
+            this.cancelActiveInteraction();
+            this.showSubtitle('[ЗАГЛУШКА: Мухыч видит, что оба выхода заблокированы]');
+            return false;
+          }
+        }
+        this.startZoneSwitchWalk(side);
       }
       return true;
     }
@@ -1003,7 +1171,12 @@ class MukhychWorld {
     if (dist > task.reachDist) {
       this.mukhych.switchingZone = false;
       if (this.mukhych.state !== 'walking') {
-        this.setWalkDestination(task.x, task.y);
+        const canWalk = this.setWalkDestination(task.x, task.y);
+        if (!canWalk) {
+          this.cancelActiveInteraction();
+          this.showSubtitle('[ЗАГЛУШКА: Мухыч видит, что подойти не получится]');
+          return false;
+        }
       }
       return true;
     }
@@ -1025,6 +1198,60 @@ class MukhychWorld {
     }
     this.renderSprite();
     return true;
+  }
+  // Проверяет, не перекрыт ли проход на переходную боковую зону мебелью (чтобы не телепортироваться сквозь диван/шкаф)
+  isZoneExitBlockedByFurniture(side, zone = this.mukhych.zone) {
+    const bounds = this.getZoneWalkBounds(zone);
+    const gateX = side === 'left' ? (bounds.minX + 2) : (bounds.maxX - 2);
+    const startY = Math.max(bounds.minY + 4, Math.min(bounds.maxY - 4, this.mukhych.y));
+
+    // Проверяем саму точку выхода у края комнаты и несколько точек вдоль кромки к переднему плану
+    const checkYs = [startY, Math.min(bounds.maxY - 2, 72), Math.min(bounds.maxY - 2, 84)];
+    const allGateBlocked = checkYs.every(cy => Boolean(this.isFloorPointBlocked(gateX, cy, zone, true)));
+    if (allGateBlocked) return true;
+
+    // Проверяем, существует ли вообще путь от текущей позиции Мухыча до свободной точки у этого края
+    const openGateY = checkYs.find(cy => !this.isFloorPointBlocked(gateX, cy, zone, true)) ?? startY;
+    const path = this.findPathAroundFurniture(this.mukhych.x, this.mukhych.y, gateX, openGateY, zone);
+    if (!path || path.length === 0) return true;
+
+    const lastPt = path[path.length - 1];
+    if (!lastPt || Math.hypot(lastPt.x - gateX, lastPt.y - openGateY) > 6) {
+      return true;
+    }
+
+    return false;
+  }
+
+  startZoneSwitchWalk(side) {
+    const zone = this.mukhych.zone;
+    const bounds = this.getZoneWalkBounds(zone);
+    const gateX = side === 'left' ? (bounds.minX + 2) : (bounds.maxX - 2);
+    const exitX = side === 'left' ? -14 : 114;
+    const exitY = 128;
+
+    const checkYs = [
+      Math.max(bounds.minY + 4, Math.min(bounds.maxY - 4, this.mukhych.y)),
+      Math.min(bounds.maxY - 2, 74),
+      Math.min(bounds.maxY - 2, 85)
+    ];
+    const openGateY = checkYs.find(cy => !this.isFloorPointBlocked(gateX, cy, zone, true)) ?? checkYs[0];
+
+    const pathToGate = this.findPathAroundFurniture(this.mukhych.x, this.mukhych.y, gateX, openGateY, zone);
+    if (!pathToGate || pathToGate.length === 0) {
+      this.mukhych.state = 'idle';
+      this.renderSprite();
+      return;
+    }
+    pathToGate.push({ x: exitX, y: exitY });
+
+    const first = pathToGate.shift();
+    this.mukhych.waypoints = pathToGate;
+    this.mukhych.state = 'walking';
+    this.mukhych.switchingZone = true;
+    this.mukhych.switchSide = side;
+    this.mukhych.targetX = first.x;
+    this.mukhych.targetY = first.y;
   }
 
   pickNewWalkTarget() {
@@ -1074,8 +1301,20 @@ class MukhychWorld {
 
       const otherSide = side === 'left' ? 'right' : 'left';
 
-      // Если выбранный край закрыт или в 1 стрелочке от перекрытия, а другой полностью чист — берём чистый край
-      if (
+      const sideFurnBlocked = this.isZoneExitBlockedByFurniture(side, this.mukhych.zone);
+      const otherFurnBlocked = this.isZoneExitBlockedByFurniture(otherSide, this.mukhych.zone);
+
+      if (sideFurnBlocked && otherFurnBlocked) {
+        this.mukhych.zoneSwitchCooldownUntil = Date.now() + 6000;
+        const freePt = this.findFreeFloorPoint(this.mukhych.zone);
+        this.setWalkDestination(freePt.x, freePt.y);
+        return;
+      }
+
+      if (sideFurnBlocked && !otherFurnBlocked) {
+        side = otherSide;
+      } else if (
+        !otherFurnBlocked &&
         (this.isZoneExitBlockedByCamera(side) || this.isZoneExitNearlyBlockedByCamera(side)) &&
         !this.isZoneExitBlockedByCamera(otherSide) &&
         !this.isZoneExitNearlyBlockedByCamera(otherSide) &&
@@ -1084,12 +1323,8 @@ class MukhychWorld {
         side = otherSide;
       }
 
-      this.mukhych.state = 'walking';
-      this.mukhych.switchingZone = true;
       this.mukhych.pushingThroughExit = this.decidePushVsRethink(side, false);
-      this.mukhych.switchSide = side;
-      this.mukhych.targetX = side === 'left' ? -14 : 114;
-      this.mukhych.targetY = 128;
+      this.startZoneSwitchWalk(side);
       return;
     }
 
@@ -1368,6 +1603,7 @@ class MukhychWorld {
           } else {
             this.mukhych.state = 'idle';
             this.mukhych.descendingSurface = false;
+            this.mukhych.descendingFromZ = null;
             stepDistanceAccum = 0;
             if (typeof this.currentRoom.onReachTarget === 'function') {
               this.currentRoom.onReachTarget(this);
@@ -1575,6 +1811,8 @@ class MukhychWorld {
     let zIndex = this.getDepthZIndex(this.mukhych.y);
     if (surfObj && surfObj.zIndex) {
       zIndex = surfObj.zIndex + 5;
+    } else if (this.mukhych.descendingSurface && this.mukhych.descendingFromZ) {
+      zIndex = Math.max(zIndex, this.mukhych.descendingFromZ + 5);
     }
 
     spriteEl.style.zIndex = zIndex;

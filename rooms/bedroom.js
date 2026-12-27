@@ -41,16 +41,18 @@ const BedroomLocation = {
       side: 'back',
       sprite: 'assets/bedroom/base%20Furniture/sofa.png',
       x: 28,
-      y: 32,
+      y: 39,
       width: '132vh',
       height: '66vh',
 
       solidOffset: {
         leftWidth: 46,
         rightWidth: 46,
-        backDepth: 8,
-        frontDepth: 22
+        backDepth: 30,
+        frontDepth: 11,
+        sideBevel: 5.5
       },
+      allowPassBehind: true,
 
       screenCoverOffset: {
         left: -32,
@@ -102,12 +104,6 @@ const BedroomLocation = {
 
   getInteractable(id) {
     return this.interactables?.[id] || null;
-  },
-
-  screenXToWorldX(screenX, worldY) {
-    const depthFactor = Math.max(0, Math.min(1.3, worldY / 100));
-    const perspectiveScale = 0.55 + 0.45 * depthFactor;
-    return 50 + (screenX - 50) / perspectiveScale;
   },
 
   getSofaDynamicConfig() {
@@ -295,23 +291,26 @@ const BedroomLocation = {
 
 
       if (Math.random() < 0.65) {
-        const sb = sofaCollider.solid;
-        const descendWay = Math.random() < 0.5 ? 'back' : 'front';
+        const plan = world.planSurfaceDescend(sofaCollider);
+        if (plan) {
+          const descendWay = plan.side === 'front' ? (Math.random() < 0.5 ? 'back' : 'front') : 'side';
 
-        world.mukhych.onSurface = false;
-        world.mukhych.surfaceId = null;
-        world.mukhych.sitSpot = null;
-        world.mukhych.descendingSurface = true;
-        world.mukhych.descendingMode = descendWay;
-        world.mukhych.sofaCooldownUntil = now + 3 * 60 * 1000;
-        world.mukhych.zoneSwitchCooldownUntil = now + 8000;
+          world.mukhych.onSurface = false;
+          world.mukhych.surfaceId = null;
+          world.mukhych.sitSpot = null;
+          world.mukhych.descendingSurface = true;
+          world.mukhych.descendingFromZ = sofaCollider.zIndex || world.getDepthZIndex(sofaCollider.solid.maxY);
+          world.mukhych.descendingMode = descendWay;
+          world.mukhych.sofaCooldownUntil = now + 3 * 60 * 1000;
+          world.mukhych.zoneSwitchCooldownUntil = now + 8000;
+          world.mukhych.waypoints = [{ x: plan.floorX, y: plan.floorY }];
 
-        world.changeDirection(descendWay);
+          if (plan.side === 'left') world.changeDirection('side', -1);
+          else if (plan.side === 'right') world.changeDirection('side', 1);
+          else world.changeDirection(descendWay);
 
-        return {
-          x: Math.max(20, Math.min(80, sb.centerX + (Math.random() * 20 - 10))),
-          y: Math.min(88, sb.maxY + world.footPadding.y + 5)
-        };
+          return { x: plan.edgeX, y: plan.edgeY };
+        }
       }
 
       if (now > (world.mukhych.reSitCooldownUntil || 0) && Math.random() < 0.40) {
@@ -751,6 +750,7 @@ const BedroomLocation = {
 
       const sofaCol = window.mukhychWorld?.buildFurnitureCollider(this, 'sofa', cfg, sofaItem.status);
       const sofaZ = sofaCol ? sofaCol.zIndex : 37;
+      const sofaScale = sofaCol?.visualScale ?? 1;
 
       sofaEl.style.cssText = [
         'position: absolute;',
@@ -758,7 +758,8 @@ const BedroomLocation = {
         `bottom: ${bottomPos}%;`,
         `width: ${cfg.width};`,
         `height: ${cfg.height};`,
-        'transform: translateX(-50%);',
+        'transform-origin: bottom center;',
+        `transform: translateX(-50%) scale(${sofaScale});`,
         'transition: left 0.35s cubic-bezier(0.2, 1.4, 0.4, 1), bottom 0.35s ease, transform 0.35s ease;',
         `z-index: ${sofaZ};`,
         `display: ${sofaSideMatch ? 'flex' : 'none'};`,
