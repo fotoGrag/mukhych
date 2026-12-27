@@ -37,22 +37,23 @@ const BedroomLocation = {
 
   // Единый реестр всей мебели комнаты (сюда легко добавлять новую мебель)
   furnitureVisuals: {
-    sofa: {
-      side: 'back',
-      sprite: 'assets/bedroom/base%20Furniture/sofa.png',
-      x: 28,
-      y: 39,
-      width: '132vh',
-      height: '66vh',
+sofa: {
+  side: 'back',
+  sprite: 'assets/bedroom/base%20Furniture/sofa.png',
+  x: 28,
+  y: 39,
+  width: '132vh',
+  height: '66vh',
 
       solidOffset: {
-        leftWidth: 46,
-        rightWidth: 46,
-        backDepth: 30,
+        leftWidth: 39,
+        rightWidth: 39,
+        backDepth: 45,
         frontDepth: 11,
-        sideBevel: 5.5
+        sideBevel: 0
       },
-      allowPassBehind: true,
+
+  allowPassBehind: false, // Запрещаем обход сзади
 
       screenCoverOffset: {
         left: -32,
@@ -106,19 +107,6 @@ const BedroomLocation = {
     return this.interactables?.[id] || null;
   },
 
-  getSofaDynamicConfig() {
-    const cfg = this.furnitureVisuals.sofa;
-    const off = window.mukhychWorld
-      ? window.mukhychWorld.getFurnitureOffset('sofa', this)
-      : { dx: 0, dy: 0, rot: 0 };
-    return {
-      centerX: cfg.x + off.dx,
-      centerY: cfg.y + off.dy,
-      rot: off.rot,
-      extraLift: 0
-    };
-  },
-
   getFurnitureColliders(zone) {
     const result = [];
     const w = window.mukhychWorld;
@@ -134,7 +122,7 @@ const BedroomLocation = {
         if (w.mukhych.state === 'lying') {
           customLift = w.mukhych.lieSpot === 'backrest' ? 14.5 : (cfg.surface.lieLiftPercent ?? 9.5);
         } else if (w.mukhych.state === 'sitting') {
-          customLift = w.mukhych.sitSpot === 'backrest' ? 24.0 : 15.5;
+          customLift = w.mukhych.sitSpot === 'backrest' ? 20.0 : 10.5;
         }
       }
 
@@ -145,307 +133,20 @@ const BedroomLocation = {
     return result;
   },
 
+  // Тонкие обёртки для совместимости с кнопками из dev.js
   getSofaSeatTarget(spot = 'cushions') {
-    const sofaCollider = this.getFurnitureColliders('back').find(c => c.id === 'sofa');
-    if (!sofaCollider) return { x: 40, y: 32 };
-    const wb = sofaCollider.surface.walkBounds;
-
-    // Если лезет на левую высокую часть спинки — берём узкий ровный участок слева
-    if (spot === 'backrest') {
-      const leftPartMaxX = wb.minX + (wb.maxX - wb.minX) * 0.35;
-      return {
-        x: wb.minX + Math.random() * (leftPartMaxX - wb.minX),
-        y: wb.minY // Ближе к спинке
-      };
-    }
-
-    const isDeepLane = Math.random() < 0.5;
-    return {
-      x: wb.minX + Math.random() * (wb.maxX - wb.minX),
-      y: isDeepLane ? wb.minY : wb.maxY
-    };
+    return window.mukhychWorld?.getSurfaceSeatTarget('sofa', spot) || { x: 40, y: 32 };
   },
-
-  enableSofaJumpMechanics: false,
 
   startSitDownSequence(world, preferredSpot = null) {
-    if (!world || world.mukhych.zone !== 'back' || !world.mukhych.onSurface) return;
-    if (world.mukhych.state === 'sitting' || world.mukhych.isSittingDown) return;
-
-    const sofaCollider = this.getFurnitureColliders('back').find(c => c.id === 'sofa');
-    if (!sofaCollider) return;
-
-    const spot = preferredSpot || world.mukhych.sitSpot || (Math.random() < 0.20 ? 'backrest' : 'cushions');
-    world.mukhych.sitSpot = spot;
-
-    const wb = sofaCollider.surface.walkBounds;
-    const targetY = (spot === 'backrest') ? wb.minY : sofaCollider.surface.frontSitY;
-    let targetX = world.mukhych.x;
-
-    if (spot === 'backrest') {
-      const leftPartMaxX = wb.minX + (wb.maxX - wb.minX) * 0.35;
-      if (targetX > leftPartMaxX) {
-        targetX = wb.minX + Math.random() * (leftPartMaxX - wb.minX);
-      }
-    }
-
-    if (Math.hypot(world.mukhych.x - targetX, world.mukhych.y - targetY) > 1.2) {
-      world.mukhych.pendingSitAfterStep = true;
-      world.mukhych.state = 'walking';
-      world.mukhych.targetX = targetX;
-      world.mukhych.targetY = targetY;
-      return;
-    }
-
-    world.mukhych.pendingSitAfterStep = false;
-    world.mukhych.isSittingDown = true;
-    world.mukhych.state = 'sitting';
-    world.mukhych.sitStyle = 'squat';
-    world.mukhych.direction = 'front';
-    world.mukhych.emotionHoldUntil = Date.now() + 1600;
-
-    world.renderSprite();
-
-    setTimeout(() => {
-      if (world.mukhych.zone !== 'back' || !world.mukhych.onSurface) {
-        world.mukhych.isSittingDown = false;
-        return;
-      }
-      world.mukhych.isSittingDown = false;
-      world.mukhych.state = 'sitting';
-      world.mukhych.sitStyle = 'cute';
-      world.mukhych.direction = 'front';
-      world.mukhych.emotionHoldUntil = 0;
-
-      const now = Date.now();
-      const canLongSit = now > (world.mukhych.longSitCooldownUntil || 0);
-      if (canLongSit && Math.random() < 0.08) {
-        // Долгая посиделка (3–6 мин) — не чаще чем раз в ~2 часа
-        world.mukhych.sitUntil = now + (180 + Math.random() * 180) * 1000;
-        world.mukhych.longSitCooldownUntil = now + 2 * 60 * 60 * 1000;
-      } else {
-        // Короткая база (10–25 сек), чтобы не зависал без дела
-        world.mukhych.sitUntil = now + (10 + Math.random() * 15) * 1000;
-      }
-
-      world.renderSprite();
-    }, 1500);
-  },
-
-  // Расчёт длительности лежания для спальни (база 25-65 сек, раз в 2 часа — 2.5-4.5 мин)
-  getBedroomLieDurationMs(world) {
-    const now = Date.now();
-    const canLongLie = now > (world.mukhych.longLieCooldownUntil || 0);
-    if (canLongLie && Math.random() < 0.08) {
-      world.mukhych.longLieCooldownUntil = now + 2 * 60 * 60 * 1000;
-      return (150 + Math.random() * 120) * 1000;
-    }
-    return (25 + Math.random() * 40) * 1000;
+    world?.startSitOnSurface('sofa', preferredSpot);
   },
 
   pickCustomWalkTarget(world) {
-    const now = Date.now();
-    const canLieNow = now > (world.mukhych.lieCooldownUntil || 0);
-    const sofaCollider = this.getFurnitureColliders('back').find(c => c.id === 'sofa');
-
-    if (!sofaCollider) {
-      if (world.mukhych.surfaceId === 'sofa') {
-        world.mukhych.onSurface = false;
-        world.mukhych.surfaceId = null;
-        world.mukhych.sitSpot = null;
-      }
-      world.mukhych.approachingSofa = false;
-      world.mukhych.descendingMode = null;
-      world.mukhych.plannedSofaJump = false;
-    }
-
-    // 1. Действия на поверхности широкой мебели (диван)
-    if (sofaCollider && world.mukhych.zone === 'back' && world.mukhych.onSurface && world.mukhych.surfaceId === 'sofa') {
-      if (world.mukhych.state === 'sitting') {
-        if (now < (world.mukhych.sitUntil || 0)) {
-          return null;
-        }
-        world.mukhych.state = 'idle';
-        world.mukhych.sitSpot = null;
-        world.mukhych.lieSpot = null;
-        world.mukhych.reSitCooldownUntil = now + 25000;
-        world.renderSprite();
-      }
-
-      // Может лечь на диван (строго на подушки, со сдвигом под направление ног, чтобы не свисали в воздух)
-      if (canLieNow && world.canLieOnSurface(sofaCollider) && Math.random() < 0.14) {
-        const wb = sofaCollider.surface.walkBounds;
-        const facingDir = Math.random() < 0.5 ? 1 : -1;
-        const safeX = facingDir === -1 ? (wb.minX + 5) : (wb.maxX - 6);
-
-        world.mukhych.sitSpot = null;
-        world.mukhych.lieSpot = 'cushions';
-        world.mukhych.x = safeX;
-        world.mukhych.y = wb.maxY;
-        world.syncSurfaceLocalFromWorld(sofaCollider);
-        world.mukhych.facing = facingDir;
-        world.mukhych.lieCooldownUntil = now + 4 * 60 * 1000;
-        world.startLying(this.getBedroomLieDurationMs(world));
-        return null;
-      }
-
-
-      if (Math.random() < 0.65) {
-        const plan = world.planSurfaceDescend(sofaCollider);
-        if (plan) {
-          const descendWay = plan.side === 'front' ? (Math.random() < 0.5 ? 'back' : 'front') : 'side';
-
-          world.mukhych.onSurface = false;
-          world.mukhych.surfaceId = null;
-          world.mukhych.sitSpot = null;
-          world.mukhych.descendingSurface = true;
-          world.mukhych.descendingFromZ = sofaCollider.zIndex || world.getDepthZIndex(sofaCollider.solid.maxY);
-          world.mukhych.descendingMode = descendWay;
-          world.mukhych.sofaCooldownUntil = now + 3 * 60 * 1000;
-          world.mukhych.zoneSwitchCooldownUntil = now + 8000;
-          world.mukhych.waypoints = [{ x: plan.floorX, y: plan.floorY }];
-
-          if (plan.side === 'left') world.changeDirection('side', -1);
-          else if (plan.side === 'right') world.changeDirection('side', 1);
-          else world.changeDirection(descendWay);
-
-          return { x: plan.edgeX, y: plan.edgeY };
-        }
-      }
-
-      if (now > (world.mukhych.reSitCooldownUntil || 0) && Math.random() < 0.40) {
-        this.startSitDownSequence(world);
-        return null;
-      }
-
-      world.mukhych.sitSpot = 'cushions';
-      return this.getSofaSeatTarget('cushions');
-    }
-
-    // 2. Может лечь прямо на свободный пол в спальне (с проверкой, что он не обрежется нижним краем экрана)
-    if (!world.mukhych.onSurface && canLieNow && Math.random() < 0.05) {
-      const marginX = 14;
-      const minFloorY = world.mukhych.zone === 'back' ? 22 : 16;
-
-      // Считаем реальную экранную высоту спрайта в текущей точке, чтобы не торчала одна макушка снизу экрана
-      const p = world.mukhych.zone === 'back' ? this.backPerspective : this.perspective;
-      const depth = Math.max(0, Math.min(1.3, world.mukhych.y / 100));
-      const approxScale = (p.minScale + depth * (p.maxScale - p.minScale)) * 1.28;
-      const approxBottom = p.floorTopPercent - depth * (p.floorTopPercent - p.floorBottomPercent) - 16.5 * approxScale;
-      const isVisibleInViewport = approxBottom >= -18;
-
-      const safeOnFloor =
-        isVisibleInViewport &&
-        world.mukhych.y >= minFloorY &&
-        world.mukhych.x >= 26 &&
-        world.mukhych.x <= 74 &&
-        !world.isFloorPointBlocked(world.mukhych.x - marginX, world.mukhych.y, world.mukhych.zone, true) &&
-        !world.isFloorPointBlocked(world.mukhych.x + marginX, world.mukhych.y, world.mukhych.zone, true);
-
-      if (safeOnFloor) {
-        world.mukhych.facing = Math.random() < 0.5 ? 1 : -1;
-        world.mukhych.lieCooldownUntil = now + 7 * 60 * 1000;
-        world.startLying(this.getBedroomLieDurationMs(world));
-        return null;
-      }
-    }
-
-    // 3. Обычный заход на диван с пола (только в задней зоне)
-    if (sofaCollider && world.mukhych.zone === 'back') {
-      const canClimbSofa = now > (world.mukhych.sofaCooldownUntil || 0);
-      if (canClimbSofa && Math.random() < 0.15) {
-        const sb = sofaCollider.solid;
-        world.mukhych.approachingSofa = true;
-        world.mukhych.speedMultiplier = 0.65;
-        return {
-          x: Math.max(22, Math.min(68, sb.centerX + (Math.random() * 16 - 8))),
-          y: Math.min(86, sb.maxY + world.footPadding.y + 1.5)
-        };
-      }
-    }
-
-    return null;
+    const res = world.processSurfaceBehavior('sofa');
+    return res ? res.target : null;
   },
 
-
-  onReachTarget(world) {
-    if (world.mukhych.pendingSitAfterStep) {
-      world.mukhych.pendingSitAfterStep = false;
-      this.startSitDownSequence(world);
-      return;
-    }
-
-    if (world.mukhych.approachingSofa) {
-      world.mukhych.approachingSofa = false;
-      world.mukhych.switchingZone = false;
-      world.mukhych.speedMultiplier = 1.0;
-      world.mukhych.state = 'idle';
-      world.changeDirection('back');
-
-      world.showSubtitle('[ЗАГЛУШКА: Мухыч неспешно забирается на диван]');
-      world.mukhych.emotionHoldUntil = Date.now() + 2100;
-
-      setTimeout(() => {
-        if (world.mukhych.zone !== 'back') return;
-        const seatTarget = this.getSofaSeatTarget();
-        world.mukhych.switchingZone = false;
-        world.mukhych.descendingMode = null;
-        world.mukhych.onSurface = true;
-        world.mukhych.surfaceId = 'sofa';
-        world.mukhych.x = seatTarget.x;
-        world.mukhych.y = seatTarget.y;
-        world.syncSurfaceLocalFromWorld();
-        world.mukhych.state = 'idle';
-        world.mukhych.emotionHoldUntil = 0;
-        world.renderSprite();
-
-        this.startSitDownSequence(world);
-      }, 1800);
-      return;
-    }
-
-    if (world.mukhych.jumpingToSofa) {
-      world.mukhych.jumpingToSofa = false;
-      world.mukhych.speedMultiplier = 1.0;
-      const failed = Boolean(world.mukhych.willFailSofaJump);
-      world.mukhych.willFailSofaJump = false;
-
-      if (failed) {
-        world.mukhych.state = 'idle';
-        world.showSubtitle('[ЗАГЛУШКА: Мухыч не допрыгнул до дивана и упал]');
-        world.mukhych.emotionHoldUntil = Date.now() + 2200;
-      } else {
-        world.showSubtitle('[ЗАГЛУШКА: Мухыч с разбега запрыгивает на диван]');
-        world.mukhych.emotionHoldUntil = Date.now() + 1100;
-        setTimeout(() => {
-          if (world.mukhych.zone !== 'back') return;
-          const seatTarget = this.getSofaSeatTarget();
-          world.mukhych.onSurface = true;
-          world.mukhych.surfaceId = 'sofa';
-          world.mukhych.x = seatTarget.x;
-          world.mukhych.y = seatTarget.y;
-          world.mukhych.state = 'idle';
-          world.renderSprite();
-        }, 1100);
-      }
-      return;
-    }
-
-    if (world.mukhych.descendingMode) {
-      const way = world.mukhych.descendingMode;
-      world.mukhych.descendingMode = null;
-      world.mukhych.state = 'idle';
-      world.changeDirection(way);
-
-      const stubLabel = way === 'back'
-        ? '[ЗАГЛУШКА: Мухыч слезает с дивана задом]'
-        : '[ЗАГЛУШКА: Мухыч слезает с дивана передом]';
-
-      world.showSubtitle(stubLabel);
-      world.mukhych.emotionHoldUntil = Date.now() + 1400;
-      world.renderSprite();
-    }
-  },
 
   state: JSON.parse(localStorage.getItem('mukhych_bedroom_state')) || {
     furnitureLayout: 'normal',
@@ -542,76 +243,7 @@ const BedroomLocation = {
     const budget = brainState.budget ?? 100;
     const collectorsActive = Boolean(brainState.collectorsAtDoor);
 
-    const sofaCollider = this.getFurnitureColliders('back').find(c => c.id === 'sofa');
     const now = Date.now();
-
-    if (!this.sofaKickSession) {
-      this.sofaKickSession = { active: false, endTime: 0, cooldownUntil: 0, mode: 'angry' };
-    }
-
-    if (this.sofaKickSession.active && now >= this.sofaKickSession.endTime) {
-      this.sofaKickSession.active = false;
-      this.sofaKickSession.cooldownUntil = now + 25 * 60 * 1000;
-    }
-
-    const isAngry = brainState.mood === 'extremely_negative';
-    const isDeepThinking = Boolean(brainState.isDeepThinking);
-
-    if (
-      sofaCollider &&
-      world.mukhych.zone === 'back' &&
-      !world.mukhych.onSurface &&
-      (isAngry || isDeepThinking || this.sofaKickSession.active)
-    ) {
-      const sb = sofaCollider.solid;
-      const distToSofaX = Math.max(0, sb.minX - world.mukhych.x, world.mukhych.x - sb.maxX);
-      const distToSofaY = Math.max(0, sb.minY - world.mukhych.y, world.mukhych.y - sb.maxY);
-
-      if (!this.sofaKickSession.active && now > this.sofaKickSession.cooldownUntil && Math.random() < 0.03) {
-        const mode = isAngry ? 'angry' : 'sluggish';
-        const durationMs = mode === 'angry'
-          ? (45 + Math.random() * 75) * 1000
-          : (90 + Math.random() * 150) * 1000;
-
-        this.sofaKickSession = {
-          active: true,
-          endTime: now + durationMs,
-          cooldownUntil: 0,
-          mode
-        };
-      }
-
-      if (this.sofaKickSession.active) {
-        if (distToSofaX <= 15 && distToSofaY <= 15) {
-          const kickInterval = this.sofaKickSession.mode === 'angry' ? 2500 : 7500;
-          if (now > (this.lastSingleKickTime || 0)) {
-            this.lastSingleKickTime = now + kickInterval;
-            world.mukhych.state = 'idle';
-            world.changeDirection('side', world.mukhych.x < sb.centerX ? -1 : 1);
-
-            const stubText = this.sofaKickSession.mode === 'angry'
-              ? '[ЗАГЛУШКА: Мухыч яростно долбит диван]'
-              : '[ЗАГЛУШКА: Мухыч задумчиво и вяло пинает диван]';
-            world.showSubtitle(stubText);
-
-            setTimeout(() => {
-              const shiftChance = this.sofaKickSession.mode === 'angry' ? 0.5 : 0.15;
-              if (Math.random() < shiftChance) {
-                this.state.furnitureLayout = this.state.furnitureLayout === 'normal' ? 'shifted' : 'normal';
-                this.saveRoomState();
-                this.renderRoomObjects();
-                world.resolveOverlaps();
-                world.renderSprite();
-              }
-            }, 400);
-          }
-        } else {
-          world.mukhych.state = 'walking';
-          world.mukhych.targetX = Math.max(20, Math.min(80, sb.centerX + (Math.random() * 20 - 10)));
-          world.mukhych.targetY = Math.min(88, sb.maxY + world.footPadding.y + 2);
-        }
-      }
-    }
 
     const lastTrade = this.state.lastItemActionTime || 0;
     const tenMinutes = 10 * 60 * 1000;
@@ -729,68 +361,16 @@ const BedroomLocation = {
     overlay.style.background = `radial-gradient(circle at 50% 42%, ${st.center} 0%, ${st.edge} 100%)`;
     overlay.style.boxShadow = st.inset;
   },
-
   async renderRoomObjects() {
     const roomLayer = document.getElementById('gameViewport');
     if (!roomLayer) return;
 
-    let propsContainer = document.getElementById('bedroomPropsLayer');
-    if (!propsContainer) {
-      propsContainer = document.createElement('div');
-      propsContainer.id = 'bedroomPropsLayer';
-      propsContainer.style.cssText = 'position:absolute; inset:0; pointer-events:none;';
-      roomLayer.appendChild(propsContainer);
-    }
+    window.mukhychWorld?.renderRoomFurniture(this, 'bedroomPropsLayer');
 
+    const propsContainer = document.getElementById('bedroomPropsLayer');
     const isBack = Boolean(window.mukhychWorld?.isLookingBack);
-    const sofaItem = this.state.items.find(i => i.id === 'sofa');
-    const sofaSideMatch = (this.furnitureVisuals.sofa.side === 'back') === isBack;
-
-    let sofaEl = document.getElementById('bedroomSofaObj');
-    if (sofaItem && sofaItem.status === 'in_room') {
-      const cfg = this.furnitureVisuals.sofa;
-      const dyn = this.getSofaDynamicConfig();
-      const depth = dyn.centerY / 100;
-      const p = isBack ? this.backPerspective : this.perspective;
-      const bottomPos = p.floorTopPercent - depth * (p.floorTopPercent - p.floorBottomPercent);
-
-      if (!sofaEl) {
-        sofaEl = document.createElement('div');
-        sofaEl.id = 'bedroomSofaObj';
-        propsContainer.appendChild(sofaEl);
-      }
-
-      const sofaCol = window.mukhychWorld?.buildFurnitureCollider(this, 'sofa', cfg, sofaItem.status);
-      const sofaZ = sofaCol ? sofaCol.zIndex : 37;
-      const sofaScale = sofaCol?.visualScale ?? 1;
-
-      sofaEl.style.cssText = [
-        'position: absolute;',
-        `left: ${dyn.centerX}%;`,
-        `bottom: ${bottomPos}%;`,
-        `width: ${cfg.width};`,
-        `height: ${cfg.height};`,
-        'transform-origin: bottom center;',
-        `transform: translateX(-50%) scale(${sofaScale});`,
-        'transition: left 0.35s cubic-bezier(0.2, 1.4, 0.4, 1), bottom 0.35s ease, transform 0.35s ease;',
-        `z-index: ${sofaZ};`,
-        `display: ${sofaSideMatch ? 'flex' : 'none'};`,
-        'align-items: flex-end;',
-        'justify-content: center;'
-      ].join(' ');
-
-      if (window.mukhychWorld && window.mukhychWorld.checkAsset(cfg.sprite)) {
-        if (!sofaEl.querySelector('img')) {
-          sofaEl.innerHTML = `<img src="${cfg.sprite}" style="width:100%; height:100%; object-fit:contain;" alt="Диван">`;
-        }
-      } else if (!sofaEl.dataset.placeholderSet) {
-        sofaEl.dataset.placeholderSet = '1';
-        sofaEl.innerHTML = `<div style="width:100%; height:70%; border:2px dashed #5c5449; background:rgba(24,22,20,0.65); color:#a89984; display:flex; align-items:center; justify-content:center; font-size:12px;">[ДИВАН: ${this.state.furnitureLayout}]</div>`;
-      }
-    } else if (sofaEl) {
-      sofaEl.remove();
-    }
     const frontWallLayer = document.getElementById('roomWorldLayer') || propsContainer;
+
     let curtainsEl = document.getElementById('bedroomCurtainsObj');
     if (!curtainsEl) {
       curtainsEl = document.createElement('div');

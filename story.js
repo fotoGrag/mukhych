@@ -308,8 +308,10 @@ class MukhychStory {
       world.mukhych.maxZoneRethinks = null;
       world.mukhych.state = 'walking';
       world.mukhych.switchingZone = true;
-      world.mukhych.targetX = side === 'left' ? -14 : 114;
-      world.mukhych.targetY = 128;
+      const exitPt = world.getZoneExitPoint(side, world.mukhych.zone, world.mukhych.switchExitY ?? world.mukhych.y);
+      world.mukhych.switchExitY = exitPt.y;
+      world.mukhych.targetX = exitPt.x;
+      world.mukhych.targetY = exitPt.y;
 
       setTimeout(() => { world.cameraLocked = false; }, 1500);
     }, holdDuration);
