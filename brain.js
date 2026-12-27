@@ -27,7 +27,6 @@ class MukhychBrain {
       silentStareWeight: deathInheritance ? 60 : 10,
       hauntedMemory: Boolean(deathInheritance),
       canReadPastPeriods: Boolean(deathInheritance),
-      bookmarkedNotes: deathInheritance ? deathInheritance.bookmarkedNotes : [],
 
       // Память на музыку:
       heardSongsThisPeriod: [],
@@ -128,60 +127,13 @@ class MukhychBrain {
     }
   }
 
-  bookmarkNote(noteSummary) {
-    if (!this.state.bookmarkedNotes.some(n => n.name === noteSummary.name)) {
-      this.state.bookmarkedNotes.push(noteSummary);
-      if (this.state.bookmarkedNotes.length > 10) this.state.bookmarkedNotes.shift();
-      this.saveState();
-    }
-  }
-
   triggerPlayerDeath() {
     const today = window.mukhychTime.getLocalDateStr();
     localStorage.setItem('mukhych_period_start', today);
-    const inheritance = { bookmarkedNotes: [...this.state.bookmarkedNotes] };
-    this.state = this.getDefaultState(today, inheritance, []);
+    this.state = this.getDefaultState(today, true, []);
     window.mukhychTime.resetForNewPeriod(today);
     this.saveState();
     return this.state;
-  }
-
-  // Гибкая таблица связей: как уже закреплённые привычки/черты добавляют шанс новым вариантам
-  getTraitSynergyBoosts(targetCategory, options) {
-    const boosts = {};
-    const locked = {};
-    for (const [cat, tr] of Object.entries(this.state.traits || {})) {
-      if (tr && tr.lockedValue) locked[cat] = tr.lockedValue;
-    }
-
-    const synergyRules = [
-      {
-        whenCategory: 'favorite_camera',
-        whenValues: ['мыльница', 'HOGA', 'Dexp', 'KV88'],
-        targetCategory: 'habit_style',
-        boostOptions: { chaotic: 4, nocturnal: 2 }
-      },
-      {
-        whenCategory: 'favorite_camera',
-        whenValues: ['CPM35', 'InstSQ', 'InstSQC', 'DSLIDE'],
-        targetCategory: 'habit_style',
-        boostOptions: { aesthetic: 4, nostalgic: 3 }
-      }
-    ];
-
-    for (const rule of synergyRules) {
-      if (rule.targetCategory !== targetCategory) continue;
-      const actualVal = locked[rule.whenCategory];
-      if (actualVal && rule.whenValues.includes(actualVal)) {
-        for (const [optName, bonus] of Object.entries(rule.boostOptions)) {
-          if (options.includes(optName)) {
-            boosts[optName] = (boosts[optName] || 0) + bonus;
-          }
-        }
-      }
-    }
-
-    return boosts;
   }
 
   getLearningParams() {
@@ -230,14 +182,12 @@ class MukhychBrain {
       }
     }
 
-    // 3. Собираем веса: частота из заметок + синергии от уже готовых привычек + внешние бонусы
-    const synergyBoosts = this.getTraitSynergyBoosts(category, options);
+    // 3. Собираем веса: базовый вес + внешние бонусы
     const combinedWeights = {};
     options.forEach(opt => {
       const baseFreq = externalWeights ? (externalWeights[opt] || 1) : 1;
-      const syn = synergyBoosts[opt] || 0;
       const ext = extraBoosts ? (extraBoosts[opt] || 0) : 0;
-      combinedWeights[opt] = Math.max(1, baseFreq + syn + ext);
+      combinedWeights[opt] = Math.max(1, baseFreq + ext);
     });
 
     // 4. Формируем компактный фокус-пул (до 6 кандидатов: самые сильные + самые редкие + случайные)

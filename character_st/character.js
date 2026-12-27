@@ -16,18 +16,8 @@ class MukhychCharacter {
       moodScore: initialScore, // Шкала от 0 (полнейшая апатия) до 10 (полное вдохновение)
       currentMood: this.scoreToMoodKey(initialScore),
       activeMoodsInPeriod: [this.scoreToMoodKey(initialScore)], // Какие настроения уже проявлялись в этом периоде
-            sparks: 0, // Счётчик искр (от действий в story.js и слов-флиртушек)
-      lastMoodShiftTime: Date.now(),
-      closeNames: {},    // Счётчик упоминаний близких людей (Лера, Леруся, Ника, Алёна...)
-      obsessedNames: [], // Близкие имена, запомненные «намертво»
-      famousNames: [],   // Известные/кумиры (Тарантино, Линч, Летов, Янка, СашБаш...)
-
-      // Три группы слов-триггеров из заметок Obsidian:
-      wordGroups: {
-        flirt: [],   // «Флиртушки» (макс. 2 слова; закрыты для enemy/friendly, пока sparks < 3)
-        disgust: [], // «Гадость какая» (макс. 4 слова; чаще заполняется при enemy)
-        adore: []    // «Обожает» (макс. 2 слова; поднимает настроение)
-      }
+      sparks: 0, // Счётчик искр (от действий в story.js)
+      lastMoodShiftTime: Date.now()
     };
   }
 
@@ -58,18 +48,6 @@ class MukhychCharacter {
     // Пересчитываем currentMood строго из moodScore на случай изменения порогов (0-10)
     state.moodScore = Math.max(0, Math.min(10, Number(state.moodScore) || 5));
     state.currentMood = this.scoreToMoodKey(state.moodScore);
-
-    // Проверяем группы слов-триггеров и их актуальные лимиты (flirt: 2, disgust: 4, adore: 2)
-    state.wordGroups = state.wordGroups || { flirt: [], disgust: [], adore: [] };
-    const groupLimits = { flirt: 2, disgust: 4, adore: 2 };
-
-    for (const [groupKey, limit] of Object.entries(groupLimits)) {
-      if (!Array.isArray(state.wordGroups[groupKey])) {
-        state.wordGroups[groupKey] = [];
-      } else if (state.wordGroups[groupKey].length > limit) {
-        state.wordGroups[groupKey] = state.wordGroups[groupKey].slice(0, limit);
-      }
-    }
   }
 
 
@@ -144,91 +122,6 @@ class MukhychCharacter {
     return this.state.sparks;
   }
 
-  // Проверка: открыта ли сейчас группа «Флиртушки»
-  isFlirtGroupUnlocked() {
-    const rel = window.mukhychBrain?.state?.relationship || 'friendly';
-    if (rel === 'in_love' || rel === 'obsession') return true;
-    // Для enemy и friendly открывается только если счётчик искр >= 3
-    return (this.state.sparks || 0) >= 3;
-  }
-
-  // === РАСПРЕДЕЛЕНИЕ СЛОВ ИЗ OBSIDIAN ПО ГРУППАМ ХАРАКТЕРА ===
-  assignTriggerWords(wordList) {
-    if (!Array.isArray(wordList) || wordList.length === 0) return;
-
-    const rel = window.mukhychBrain?.state?.relationship || 'friendly';
-    const groups = this.state.wordGroups;
-
-    // Убираем дубликаты между группами
-    const usedWords = new Set([...groups.flirt, ...groups.disgust, ...groups.adore]);
-    const available = wordList.filter(w => !usedWords.has(w));
-    if (available.length === 0) return;
-
-    const pickRandomAvailable = () => {
-      if (available.length === 0) return null;
-      const idx = Math.floor(Math.random() * available.length);
-      return available.splice(idx, 1)[0];
-    };
-
-    // 1. «Флиртушки» (максимум 2 слова; только если группа разблокирована)
-    if (this.isFlirtGroupUnlocked() && groups.flirt.length < 2) {
-      const flirtChance = (rel === 'in_love' || rel === 'obsession') ? 0.65 : 0.45;
-      if (Math.random() < flirtChance) {
-        const w = pickRandomAvailable();
-        if (w) groups.flirt.push(w);
-      }
-    }
-
-    // 2. «Гадость какая» (максимум 4 слова)
-    if (groups.disgust.length < 4) {
-      let disgustChance = 0.35;
-      if (rel === 'enemy') {
-        disgustChance = 0.85; // В ненависти почти всегда цепляет новые раздражающие слова
-      } else if (rel === 'in_love' || rel === 'friendly') {
-        // 4-е слово для влюблённого или друга — огромная редкость (шанс 4%)
-        disgustChance = groups.disgust.length === 3 ? 0.04 : 0.25;
-      }
-
-      if (Math.random() < disgustChance) {
-        const w = pickRandomAvailable();
-        if (w) groups.disgust.push(w);
-      }
-    }
-
-    // 3. «Обожает» (максимум 2 слова)
-    if (groups.adore.length < 2) {
-      const adoreChance = (rel === 'enemy') ? 0.20 : 0.55;
-      if (Math.random() < adoreChance) {
-        const w = pickRandomAvailable();
-        if (w) groups.adore.push(w);
-      }
-    }
-
-    this.saveState();
-  }
-
-  // Обработка реакции на конкретное слово (когда игрок пишет/говорит или оно всплывает в свежей заметке)
-  reactToWord(word) {
-    if (!word) return null;
-    const clean = word.toLowerCase();
-    const groups = this.state.wordGroups;
-
-    if (this.isFlirtGroupUnlocked() && groups.flirt.includes(clean)) {
-      this.addSpark(1);
-      this.changeMoodScore(1);
-      return 'flirt';
-    }
-    if (groups.disgust.includes(clean)) {
-      this.changeMoodScore(-2);
-      return 'disgust';
-    }
-    if (groups.adore.includes(clean)) {
-      this.changeMoodScore(2);
-      return 'adore';
-    }
-    return null;
-  }
-
   // === ПЕРИОДИЧНОСТЬ СМЕНЫ НАСТРОЕНИЙ В ЗАВИСИМОСТИ ОТ ОТНОШЕНИЯ ===
   startMoodCycle() {
     setInterval(() => {
@@ -263,88 +156,34 @@ class MukhychCharacter {
            this.changeMoodScore(delta);
     }, 30 * 1000);
   }
+  // Получить текущие шкалы (сейчас — от настроения; позже сюда добавятся черты характера)
+  getCurrentScaleProfile() {
+    const db = window.MUKHYCH_SCALES_DB;
+    const moodKey = this.state.currentMood || 'neutral';
+    return db?.moods?.[moodKey] || { emotionality: 5, danger: 5, egocentrism: 5 };
+  }
 
-   // === ТОЧНЫЙ ПОИСК БЛИЗКИХ ЛЮДЕЙ VS ИЗВЕСТНЫХ ЛИЧНОСТЕЙ В ЗАМЕТКАХ ===
-  analyzeNamesFromNotes(savedNotes) {
-    if (!Array.isArray(savedNotes)) return;
-    if (!this.state.closeNames) this.state.closeNames = {};
-    if (!this.state.obsessedNames) this.state.obsessedNames = [];
-    if (!this.state.famousNames) this.state.famousNames = [];
+  // Выбор камеры на основе фиксированных шкал (эмоциональность, опасность, эгоцентричность)
+  chooseCameraByScales() {
+    const db = window.MUKHYCH_SCALES_DB;
+    if (!db || !db.cameras || !window.mukhychBrain) return null;
 
-    const db = window.MUKHYCH_NAMES_DB || { closeNameGroups: {}, famousStems: [] };
-    const wordToCloseName = {};
-    for (const [canonical, forms] of Object.entries(db.closeNameGroups)) {
-      forms.forEach(f => { wordToCloseName[f] = canonical; });
-    }
+    const current = this.getCurrentScaleProfile();
+    const cameraNames = Object.keys(db.cameras);
+    const weights = {};
 
-    const closeCounts = {};
-    const famousSet = new Set();
+    cameraNames.forEach((camName) => {
+      const c = db.cameras[camName];
+      const diff =
+        Math.abs((c.emotionality ?? 5) - current.emotionality) +
+        Math.abs((c.danger ?? 5) - current.danger) +
+        Math.abs((c.egocentrism ?? 5) - current.egocentrism);
 
-    for (const note of savedNotes) {
-      const noteLower = note.text.toLowerCase();
-      // Если в любой части заметки упоминается фамилия Летов — слово «Егор» в этой заметке относится к Егору Летову!
-      const hasLetovInNote = /летов[а-яё]*/i.test(noteLower);
+      // Максимальная разница по 3 шкалам = 30. Чем ближе камера к настроению, тем выше её вес (от 1 до 16)
+      weights[camName] = Math.max(1, Math.round((30 - diff) / 2));
+    });
 
-      const rawTags = (note.text.match(/#[а-яА-ЯёЁa-zA-Z0-9_-]+/g) || []).map(t => t.toLowerCase());
-      const hasPhotos = /!\[\[[^\]]+\.(?:jpg|jpeg|png|webp|gif|heic)\]\]/i.test(note.text);
-      const hasNeyaza = rawTags.some(t => t.startsWith('#неяза'));
-
-      const hasAnyRatingOrUnrated = rawTags.some(t => {
-        if (t.startsWith('#неяза')) return false;
-        const isCam = typeof BASE_CAMERAS !== 'undefined' && BASE_CAMERAS.some(c => t.startsWith('#' + c.toLowerCase()));
-        return !isCam;
-      });
-
-      const isNotSelfShotContext = hasPhotos && (hasNeyaza || !hasAnyRatingOrUnrated);
-
-      const sentences = note.text
-        .replace(/!\[\[[^\]]+\]\]/g, ' ')
-        .replace(/#[а-яА-ЯёЁa-zA-Z0-9_-]+/g, ' ')
-        .split(/[.!?\n]+/);
-
-      for (const sentence of sentences) {
-        const words = sentence.trim().split(/\s+/);
-        for (let i = 0; i < words.length; i++) {
-          const clean = words[i].replace(/[^а-яА-ЯёЁa-zA-Z-]/g, '');
-          if (clean.length < 3) continue;
-
-          const lower = clean.toLowerCase();
-
-          // 1. Проверяем известных личностей
-          const matchedFamous = db.famousStems.find(fs => lower.startsWith(fs));
-          if (matchedFamous) {
-            famousSet.add(clean.charAt(0).toUpperCase() + clean.slice(1));
-            continue;
-          }
-
-          // Если в заметке упоминался Летов и встретилось слово «Егор» — отправляем в известных, а не в близких
-          if (hasLetovInNote && lower.startsWith('егор')) {
-            famousSet.add('Егор Летов');
-            continue;
-          }
-
-          // 2. Ищем строго по словарю живых имён
-          const canonicalClose = wordToCloseName[lower];
-          if (canonicalClose) {
-            const weight = isNotSelfShotContext ? 2 : 1;
-            closeCounts[canonicalClose] = (closeCounts[canonicalClose] || 0) + weight;
-          }
-        }
-      }
-    }
-
-    this.state.famousNames = Array.from(famousSet);
-    this.state.closeNames = {};
-    this.state.obsessedNames = [];
-
-    for (const [display, score] of Object.entries(closeCounts)) {
-      this.state.closeNames[display] = score;
-      if (score >= 3 && !this.state.obsessedNames.includes(display)) {
-        this.state.obsessedNames.push(display);
-      }
-    }
-
-    this.saveState();
+    return window.mukhychBrain.decide('favorite_camera', cameraNames, weights);
   }
 }
 

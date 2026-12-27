@@ -487,9 +487,6 @@ const BedroomLocation = {
   },
 
   onEnter(world, brainState) {
-    const favCam = brainState?.traits?.favorite_camera?.lockedValue;
-    if (favCam) this.setCameraModel(favCam);
-
     if (window.mukhychTime) {
       const nat = window.mukhychTime.getNaturalLightStage();
       if (nat.stage === 3 && this.state.eveningHandledDate !== nat.dateStr && !this.state.curtainsClosed) {
@@ -526,6 +523,21 @@ const BedroomLocation = {
     if (window.mukhychStory && typeof window.mukhychStory.updateEveningRoutine === 'function') {
       window.mukhychStory.updateEveningRoutine(world, this);
     }
+    // Периодически пробует камеру в комнате и формирует предпочтение (раз в ~5 минут)
+    const camItem = this.state.items.find(i => i.id === 'camera');
+    if (camItem && camItem.status === 'in_room' && window.mukhychCharacter) {
+      const nextCamTry = this.nextCameraTryTime || 0;
+      if (Date.now() >= nextCamTry && Math.random() < 0.04) {
+        this.nextCameraTryTime = Date.now() + (240 + Math.random() * 240) * 1000;
+        const pickedCam = window.mukhychCharacter.chooseCameraByScales();
+        if (pickedCam) {
+          this.setCameraModel(pickedCam);
+          if (typeof renderBrainPanel === 'function') renderBrainPanel();
+          if (typeof updateTechPanelCamera === 'function') updateTechPanelCamera(pickedCam);
+        }
+      }
+    }
+
     const traits = brainState.personalityTraits || [];
     const budget = brainState.budget ?? 100;
     const collectorsActive = Boolean(brainState.collectorsAtDoor);
