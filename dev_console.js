@@ -54,7 +54,8 @@
     }
     w.mukhych.isSittingDown = false;
     w.mukhych.pendingSitAfterStep = false;
-    w.mukhych.approachingSofa = false;
+    w.mukhych.approachingSurfaceId = null;
+    w.mukhych.approachSeatFromFloor = null;
     w.mukhych.descendingSurface = false;
     w.mukhych.descendingFromZ = null;
     w.mukhych.descendingMode = null;
@@ -82,7 +83,111 @@
     w.mukhych.y = y;
   }
 
-  addGroup('Зона и стояние');
+  function goApproachSofa(w, afterClimbMode = 'cushions', fromFloorDirectly = true) {
+    const sofa = w.getActiveFurnitureColliders('back')?.find(c => c.id === 'sofa');
+    if (!sofa) return;
+    resetLocks(w);
+    if (w.mukhych.zone !== 'back') {
+      placeOnFloor(w, 'back', 66, 62);
+    }
+    if (w.mukhych.onSurface && w.mukhych.surfaceId === 'sofa') {
+      if (afterClimbMode === 'lie') {
+        const wb = sofa.surface.walkBounds;
+        const lieBounds = w.getSurfacePoseBoundsX?.(sofa, 'lying') || wb;
+        const facingDir = w.mukhych.facing === -1 ? 1 : -1;
+        w.mukhych.sitSpot = null;
+        w.mukhych.lieSpot = 'cushions';
+        w.mukhych.x = facingDir === -1 ? lieBounds.minX : lieBounds.maxX;
+        w.mukhych.y = wb.maxY;
+        w.syncSurfaceLocalFromWorld(sofa);
+        w.startLying(60000, 'side', facingDir);
+      } else {
+        w.startSitOnSurface('sofa', afterClimbMode);
+      }
+      return;
+    }
+    const sb = sofa.solid;
+    const bounds = w.getZoneWalkBounds('back');
+    w.mukhych.sitSpot = afterClimbMode === 'backrest' ? 'backrest' : 'cushions';
+    w.mukhych.approachingSurfaceId = 'sofa';
+    w.mukhych.approachSeatFromFloor = fromFloorDirectly && afterClimbMode === 'cushions';
+    w.mukhych.speedMultiplier = 0.65;
+    w.setWalkDestination(
+      Math.max(bounds.minX, Math.min(bounds.maxX, sb.centerX)),
+      Math.min(bounds.maxY - 4, sb.maxY + w.footPadding.y + 1.5)
+    );
+  }
+
+  addGroup('Цели (живой сценарий)');
+  addBtn('Цель: сесть с пола на край (без кортанов)', () => {
+    if (window.mukhychWorld) goApproachSofa(window.mukhychWorld, 'cushions', true);
+  });
+  addBtn('Цель: залезть на диван и сесть (через кортаны)', () => {
+    if (window.mukhychWorld) goApproachSofa(window.mukhychWorld, 'cushions', false);
+  });
+  addBtn('Цель: пойти и сесть (спинка)', () => {
+    if (window.mukhychWorld) goApproachSofa(window.mukhychWorld, 'backrest', false);
+  });
+  addBtn('Цель: пойти и лечь на диван', () => {
+    const w = window.mukhychWorld;
+    if (!w) return;
+    if (w.mukhych.onSurface && w.mukhych.surfaceId === 'sofa') {
+      goApproachSofa(w, 'lie', false);
+    } else {
+      goApproachSofa(w, 'cushions', false);
+      setTimeout(() => {
+        if (w.mukhych.onSurface && w.mukhych.surfaceId === 'sofa') goApproachSofa(w, 'lie', false);
+      }, 4200);
+    }
+  });
+
+  addBtn('Цель: слезть с дивана на пол', () => {
+    const w = window.mukhychWorld;
+    const sofa = w?.getActiveFurnitureColliders('back')?.find(c => c.id === 'sofa');
+    if (!w || !sofa || !w.mukhych.onSurface) return;
+    resetLocks(w);
+    const plan = w.planSurfaceDescend(sofa);
+    if (plan) {
+      w.mukhych.onSurface = false;
+      w.mukhych.surfaceId = null;
+      w.mukhych.sitSpot = null;
+      w.mukhych.x = plan.edgeX;
+      w.mukhych.y = sofa.solid.maxY;
+      w.mukhych.descendingSurface = true;
+      w.mukhych.descendingFromZ = sofa.zIndex;
+      w.mukhych.descendingMode = plan.side === 'front' ? 'front' : 'side';
+      w.setWalkDestination(plan.floorX, plan.floorY);
+    }
+  });
+  addBtn('Цель: лечь на пол (здесь)', () => {
+    const w = window.mukhychWorld;
+    if (!w) return;
+    resetLocks(w);
+    w.mukhych.onSurface = false;
+    w.mukhych.surfaceId = null;
+    const nextFacing = w.mukhych.facing === -1 ? 1 : -1;
+    w.startLying(60000, 'side', nextFacing);
+  });
+  addBtn('Мухыч: подойти и дёрнуть шторы', () => {
+    const w = window.mukhychWorld;
+    const room = w?.currentRoom;
+    const st = window.mukhychStory;
+    if (!w || !room || !st) return;
+    resetLocks(w);
+    st.activeLightTask = { action: room.state.curtainsClosed ? 'open_curtains' : 'close_curtains' };
+    st.processLightingTask(w, room);
+  });
+  addBtn('Мухыч: подойти и щёлкнуть свет', () => {
+    const w = window.mukhychWorld;
+    const room = w?.currentRoom;
+    const st = window.mukhychStory;
+    if (!w || !room || !st) return;
+    resetLocks(w);
+    st.activeLightTask = { action: room.state.lightOn ? 'turn_light_off' : 'turn_light_on' };
+    st.processLightingTask(w, room);
+  });
+
+  addGroup('Передний фон');
   addBtn('Пол (перед): стоять в центре', () => {
     const w = window.mukhychWorld;
     if (!w) return;
@@ -91,6 +196,19 @@
     w.mukhych.direction = 'front';
     w.renderSprite();
   });
+  addBtn('Пол (перед): лечь в центре', () => {
+    const w = window.mukhychWorld;
+    if (!w) return;
+    const nextFacing = w.mukhych.facing === -1 ? 1 : -1;
+    placeOnFloor(w, 'front', nextFacing === -1 ? 42 : 58, 50);
+    w.startLying(60000, 'side', nextFacing);
+  });
+  addBtn('Шторы: мгновенно откр / закр', () => {
+    const room = window.mukhychWorld?.currentRoom;
+    if (room) room.setCurtainsClosed(!room.state.curtainsClosed, window.mukhychWorld);
+  });
+
+  addGroup('Задний фон (мгновенно)');
   addBtn('Пол (зад, у дивана): стоять', () => {
     const w = window.mukhychWorld;
     if (!w) return;
@@ -99,8 +217,6 @@
     w.mukhych.direction = 'front';
     w.renderSprite();
   });
-
-  addGroup('Сидение');
   addBtn('Диван: сесть на подушки', () => {
     const w = window.mukhychWorld;
     const room = w?.currentRoom;
@@ -147,105 +263,42 @@
     w.syncSurfaceLocalFromWorld();
     w.renderSprite();
   });
-
-  addGroup('Лежание');
   addBtn('Диван: лечь (влево / вправо)', () => {
     const w = window.mukhychWorld;
     const sofa = w?.getActiveFurnitureColliders('back')?.find(c => c.id === 'sofa');
     if (!w || !sofa) return;
     placeOnSofa(w);
     const wb = sofa.surface.walkBounds;
+    const lieBounds = w.getSurfacePoseBoundsX?.(sofa, 'lying') || wb;
     const facingDir = w.mukhych.facing === -1 ? 1 : -1;
     w.mukhych.sitSpot = null;
     w.mukhych.lieSpot = 'cushions';
-    w.mukhych.facing = facingDir;
-    w.mukhych.x = facingDir === -1 ? (wb.minX + 5) : (wb.maxX - 6);
+    w.mukhych.x = facingDir === -1 ? lieBounds.minX : lieBounds.maxX;
     w.mukhych.y = wb.maxY;
     w.syncSurfaceLocalFromWorld();
-    w.startLying(60000);
+    w.startLying(60000, 'side', facingDir);
   });
-
-  addBtn('Пол (перед): лечь в центре', () => {
-    const w = window.mukhychWorld;
-    if (!w) return;
-    const nextFacing = w.mukhych.facing === -1 ? 1 : -1;
-    placeOnFloor(w, 'front', nextFacing === -1 ? 42 : 58, 50);
-    w.mukhych.facing = nextFacing;
-    w.startLying(60000);
-  });
-
   addBtn('Пол (зад): лечь перед диваном', () => {
     const w = window.mukhychWorld;
     if (!w) return;
     placeOnFloor(w, 'back', 52, 68);
-    w.mukhych.facing = w.mukhych.facing === -1 ? 1 : -1;
-    w.startLying(60000);
+    const nextFacing = w.mukhych.facing === -1 ? 1 : -1;
+    w.startLying(60000, 'side', nextFacing);
   });
 
-  addGroup('Свет, шторы и диван');
-  addBtn('Свет: мгновенно вкл / выкл', () => {
-    const room = window.mukhychWorld?.currentRoom;
-    if (room) room.setLightOn(!room.state.lightOn, window.mukhychWorld, true);
-  });
-  addBtn('Шторы: мгновенно откр / закр', () => {
-    const room = window.mukhychWorld?.currentRoom;
-    if (room) room.setCurtainsClosed(!room.state.curtainsClosed, window.mukhychWorld);
-  });
-  addBtn('Мухыч: подойти и дёрнуть шторы', () => {
-    const w = window.mukhychWorld;
-    const room = w?.currentRoom;
-    const st = window.mukhychStory;
-    if (!w || !room || !st) return;
-    resetLocks(w);
-    st.activeLightTask = { action: room.state.curtainsClosed ? 'open_curtains' : 'close_curtains' };
-    st.processLightingTask(w, room);
-  });
-  addBtn('Мухыч: подойти и щёлкнуть свет', () => {
-    const w = window.mukhychWorld;
-    const room = w?.currentRoom;
-    const st = window.mukhychStory;
-    if (!w || !room || !st) return;
-    resetLocks(w);
-    st.activeLightTask = { action: room.state.lightOn ? 'turn_light_off' : 'turn_light_on' };
-    st.processLightingTask(w, room);
-  });
-
+  addGroup('Диван и свет');
   addBtn('Диван: толкнуть вправо (dx +8)', () => {
     window.mukhychWorld?.moveFurnitureBy('sofa', 8, 0, 0);
   });
-
   addBtn('Диван: выдвинуть вперёд (dy +8)', () => {
     window.mukhychWorld?.moveFurnitureBy('sofa', 0, 8, 0);
   });
-
   addBtn('Диван: вернуть в (0, 0, 0)', () => {
     window.mukhychWorld?.resetFurnitureOffsets('sofa');
   });
-
-  addGroup('Реакции и проход');
-  addBtn('Тест: наклон головы / рука', () => {
-    const w = window.mukhychWorld;
-    const st = window.mukhychStory;
-    if (!w || !st) return;
-    placeOnFloor(w, 'front', 50, 55);
-    const origRand = Math.random;
-    Math.random = () => 0.05;
-    st.playOptionalHeadTiltReaction(w, 850);
-    Math.random = origRand;
-  });
-  addBtn('Тест: проход перекрыт (слева)', () => {
-    const w = window.mukhychWorld;
-    const st = window.mukhychStory;
-    if (!w || !st) return;
-    placeOnFloor(w, 'front', 18, 85);
-    st.handleBlockedPath(w, 'left');
-  });
-  addBtn('Тест: проход перекрыт (справа)', () => {
-    const w = window.mukhychWorld;
-    const st = window.mukhychStory;
-    if (!w || !st) return;
-    placeOnFloor(w, 'front', 82, 85);
-    st.handleBlockedPath(w, 'right');
+  addBtn('Свет: мгновенно вкл / выкл', () => {
+    const room = window.mukhychWorld?.currentRoom;
+    if (room) room.setLightOn(!room.state.lightOn, window.mukhychWorld, true);
   });
 
   // === ТЕСТ ФАЗ ОСВЕЩЕНИЯ (включая плавный рассвет и автореакцию Мухыча) ===
@@ -385,6 +438,40 @@
             `${item.id}: walkBounds`
           )
         );
+
+        if (item.surface.poseBounds?.lying) {
+          const lb = item.surface.poseBounds.lying;
+          const l1 = worldToScreenPoint(w, lb.minX, wb.minY);
+          const l2 = worldToScreenPoint(w, lb.maxX, wb.maxY);
+          debugOverlay.appendChild(
+            makeBox(
+              Math.min(l1.left, l2.left),
+              Math.min(l1.bottom, l2.bottom) + lift,
+              Math.max(l1.left, l2.left),
+              Math.max(l1.bottom, l2.bottom) + lift,
+              '2px dashed #ff77ff',
+              'rgba(255, 119, 255, 0.12)',
+              `${item.id}: lying`
+            )
+          );
+        }
+
+        if (item.surface.poseBounds?.sitting) {
+          const sbPose = item.surface.poseBounds.sitting;
+          const p1 = worldToScreenPoint(w, sbPose.minX, wb.minY);
+          const p2 = worldToScreenPoint(w, sbPose.maxX, wb.maxY);
+          debugOverlay.appendChild(
+            makeBox(
+              Math.min(p1.left, p2.left),
+              Math.min(p1.bottom, p2.bottom) + lift,
+              Math.max(p1.left, p2.left),
+              Math.max(p1.bottom, p2.bottom) + lift,
+              '1px dashed #ffd700',
+              'rgba(255, 215, 0, 0.08)',
+              `${item.id}: sitting`
+            )
+          );
+        }
       }
     });
 
@@ -393,6 +480,21 @@
     const dot = document.createElement('div');
     dot.style.cssText = `position:absolute; left:${mPt.left}%; bottom:${mPt.bottom}%; width:8px; height:8px; transform:translate(-50%, 50%); border-radius:50%; background:#4da6ff; border:1px solid #fff;`;
     debugOverlay.appendChild(dot);
+
+    // Голубая полоска реального уровня пояса (привязана к реальной опоре спрайта Мухыча)
+    const curLvl = w.getCurrentPoseLevel ? w.getCurrentPoseLevel() : 3;
+    const rawHip = w.poseHipHeight?.[curLvl] ?? 0;
+    const hipH = w.getScaledHipHeight ? w.getScaledHipHeight(curLvl) : rawHip;
+    const supportLift = w.getCurrentSupportLift ? w.getCurrentSupportLift() : 0;
+    const totalHipBottom = mPt.bottom + supportLift + hipH;
+
+    const hipLine = document.createElement('div');
+    hipLine.style.cssText = `position:absolute; left:${mPt.left - 8}%; bottom:${totalHipBottom}%; width:16%; height:2px; background:#00d8ff; box-shadow:0 0 4px rgba(0,216,255,0.9); pointer-events:none;`;
+    const hipTag = document.createElement('span');
+    hipTag.textContent = `hip lvl:${curLvl} (base:${rawHip} -> ${hipH.toFixed(1)}% | sum:${(supportLift + hipH).toFixed(1)}%)`;
+    hipTag.style.cssText = 'position:absolute; right:0; bottom:3px; font-size:9px; padding:1px 4px; background:rgba(0,35,50,0.85); color:#00d8ff; border:1px solid #00d8ff; white-space:nowrap;';
+    hipLine.appendChild(hipTag);
+    debugOverlay.appendChild(hipLine);
   }
 
   addGroup('Отладка границ');
@@ -416,11 +518,12 @@
 
   // === ПОДГОНКА МАСШТАБА И ВЫСОТЫ ПОЗ (lying / sitting / squat; ходьба не трогается) ===
   window.mukhychDevPoseTune = {
-    lyingFloor: { scaleMult: 1.28, bottomFix: 0 },
-    lyingSurface: { scaleMult: 1.09, bottomFix: 0 },
+    lyingFloor: { scaleMult: 1.0, bottomFix: 0 },
+    lyingSurface: { scaleMult: 0.88, bottomFix: 0 },
     sitting: { scaleMult: 1.0, bottomFix: 0 },
     squat: { scaleMult: 1.0, bottomFix: 0 }
   };
+
   let activeTunePose = 'lyingFloor';
   addGroup('Подгонка позы (без ходьбы)');
 
@@ -470,6 +573,39 @@
   panel.appendChild(poseReadout);
   refreshTuneUI();
 
+  // === ПОДГОНКА ВЫСОТЫ ПОЯСА (poseHipHeight) ДЛЯ УРОВНЕЙ 0..3 ===
+  let activeHipLvl = 2; // по умолчанию уровень 2 (корточки)
+  addGroup('Высота пояса (poseHipHeight)');
+
+  const hipReadout = document.createElement('div');
+  hipReadout.style.cssText = 'font-family:monospace; font-size:10px; padding:4px; background:#141312; border:1px solid #00d8ff; color:#00d8ff;';
+
+  const hipSlider = makeSlider('Уровень пояса (%)', 0, 45, 0.5, (val) => {
+    const w = window.mukhychWorld;
+    if (w && w.poseHipHeight) {
+      w.poseHipHeight[activeHipLvl] = val;
+      refreshHipUI();
+      if (typeof drawColliderFrames === 'function') drawColliderFrames();
+    }
+  });
+
+  function refreshHipUI() {
+    const w = window.mukhychWorld;
+    const val = w?.poseHipHeight?.[activeHipLvl] ?? 0;
+    hipSlider.input.value = String(val);
+    const names = { 0: '0 (lying)', 1: '1 (sitting)', 2: '2 (squat)', 3: '3 (standing)' };
+    hipReadout.textContent = `lvl ${names[activeHipLvl]}: ${val}`;
+  }
+
+  addBtn('Пояс: lvl 2 (корточки)', () => { activeHipLvl = 2; refreshHipUI(); });
+  addBtn('Пояс: lvl 1 (сидение)', () => { activeHipLvl = 1; refreshHipUI(); });
+  addBtn('Пояс: lvl 3 (стояние)', () => { activeHipLvl = 3; refreshHipUI(); });
+  addBtn('Пояс: lvl 0 (лежание)', () => { activeHipLvl = 0; refreshHipUI(); });
+  panel.appendChild(hipSlider.wrap);
+  panel.appendChild(hipReadout);
+  setTimeout(refreshHipUI, 100);
+
   document.body.appendChild(btn);
   document.body.appendChild(panel);
 })();
+

@@ -69,12 +69,19 @@ sofa: {
           left: -24,
           right: 24,
           back: -4,
-          front: 3
+          front: 0
+        },
+        poseBounds: {
+          lying: { left: -10, right: 10 },   // крайние точки X для лежания
+          sitting: { left: -22, right: 22 }  // крайние точки X для сидения
+        },
+        spotSeatLift: {
+          cushions: 24.5,
+          backrest: 46
         }
       }
     }
   },
-
 
   // Интерактивные точки этой комнаты (для универсального подхода из story.js)
   interactables: {
@@ -120,9 +127,13 @@ sofa: {
       let customLift = null;
       if (id === 'sofa' && cfg.surface) {
         if (w.mukhych.state === 'lying') {
-          customLift = w.mukhych.lieSpot === 'backrest' ? 14.5 : (cfg.surface.lieLiftPercent ?? 9.5);
+          customLift = w.mukhych.lieSpot === 'backrest' ? 22.0 : 14.5;
         } else if (w.mukhych.state === 'sitting') {
-          customLift = w.mukhych.sitSpot === 'backrest' ? 20.0 : 10.5;
+          if (w.mukhych.sitStyle === 'squat') {
+            customLift = 21;
+          } else {
+            customLift = w.mukhych.sitSpot === 'backrest' ? 18.5 : -9;
+          }
         }
       }
 
@@ -342,7 +353,7 @@ sofa: {
     const lightState = window.mukhychTime.getRoomLightingState(this.state.curtainsClosed, this.state.lightOn);
 
     if (lightState.mode === 'lamp') {
-      overlay.style.background = 'radial-gradient(circle at 50% 18%, rgba(255, 232, 155, 0.14) 0%, rgba(255, 214, 110, 0.08) 55%, rgba(28, 22, 12, 0.22) 100%)';
+      overlay.style.background = 'radial-gradient(circle at 50% 18%, rgba(255, 232, 155, 0.05) 0%, rgba(255, 214, 110, 0.03) 55%, rgba(28, 22, 12, 0.22) 100%)';
       overlay.style.boxShadow = 'inset 0 0 95px rgba(25, 19, 8, 0.24)';
       return;
     }

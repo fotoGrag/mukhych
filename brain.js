@@ -269,6 +269,14 @@ class MukhychBrain {
     if (h === 'right') return Math.random() < 0.9 ? 'right' : 'left';
     return Math.random() < 0.9 ? 'left' : 'right';
   }
+
+  // Возвращает true, если в текущем действии используется ЛЕВАЯ сторона (нужно отзеркалить праворукий спрайт)
+  shouldMirrorDominant() {
+    const h = this.state.handedness || 'right';
+    if (h === 'ambidextrous') return Math.random() < 0.5;
+    if (h === 'right') return Math.random() < 0.02; // правша: 98% правой, 2% левой
+    return Math.random() < 0.98; // левша: 98% левой, 2% правой
+  }
 }
 
 window.mukhychBrain = new MukhychBrain();
