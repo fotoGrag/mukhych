@@ -232,9 +232,9 @@ class MukhychStory {
     const action = this.pickWeightedAction(weights);
     const isPushAction = action.startsWith('push_');
 
-    const baseHold = isPushAction ? 3400 : 850;
+    const baseHold = isPushAction ? 1500 : 450;
     const reactionDuration = this.playOptionalHeadTiltReaction(world, baseHold);
-    const holdDuration = isPushAction ? Math.max(3400, reactionDuration) : reactionDuration;
+    const holdDuration = isPushAction ? Math.max(1500, reactionDuration) : reactionDuration;
 
     // 1. Ветка: дошёл, посмотрел, но НЕ стал отодвигать игрока и отступил
     if (action === 'approach_no_push') {
@@ -254,35 +254,52 @@ class MukhychStory {
     }
 
     // 2. Ветка: отодвигает экран с силой и стилем выбранного базового действия
+    const basePrePushMs = 800; // базовая пауза перед толчком (0.8 сек)
     const pushConfigs = {
       push_gentle: {
         angle: 48,
-        transition: 'transform 0.75s ease-out',
+        durationMs: 750,
+        preDelayOffset: 150, // чуть аккуратнее примеряется (+0.15 сек)
+        ease: (t) => 1 - Math.pow(1 - t, 3),
         stub: '[ЗАГЛУШКА: Мухыч минимально и бережно сдвигает край экрана]'
       },
       push_normal: {
         angle: 62,
-        transition: 'transform 0.55s cubic-bezier(0.34, 1.45, 0.64, 1)',
+        durationMs: 550,
+        preDelayOffset: 0, // строго базовые 0.8 сек
+        ease: (t) => {
+          const c1 = 1.70158;
+          const c3 = c1 + 1;
+          return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+        },
         stub: '[ЗАГЛУШКА: Мухыч легонько пихает экран в сторону, чтобы пройти]'
       },
       push_forceful: {
         angle: 78,
-        transition: 'transform 0.28s ease-in-out',
+        durationMs: 280,
+        preDelayOffset: -200, // быстрее решается (-0.2 сек)
+        ease: (t) => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2,
         stub: '[ЗАГЛУШКА: Мухыч напористо поворачивает экран]'
       },
       push_violent: {
         angle: 96,
-        transition: 'transform 0.12s cubic-bezier(0.1, 0.9, 0.2, 1)',
+        durationMs: 140,
+        preDelayOffset: -350, // почти мгновенно срывается (-0.35 сек)
+        ease: (t) => 1 - Math.pow(1 - t, 4),
         stub: '[ЗАГЛУШКА: Мухыч резко вырывает и отшвыривает экран в сторону]'
       },
       push_sluggish: {
         angle: 48,
-        transition: 'transform 0.95s ease-out',
+        durationMs: 950,
+        preDelayOffset: 500, // вяло собирается с силами (+0.5 сек)
+        ease: (t) => 1 - Math.pow(1 - t, 2),
         stub: '[ЗАГЛУШКА: вяло и без сил отодвигает край экрана]'
       }
     };
 
     const cfg = pushConfigs[action] || pushConfigs.push_normal;
+    const prePushMs = Math.max(150, basePrePushMs + (cfg.preDelayOffset ?? 0));
+
     world.cameraLocked = true;
     this.say(cfg.stub, 4000);
 
@@ -290,14 +307,31 @@ class MukhychStory {
 
     setTimeout(() => {
       const bgEl = document.getElementById('roomWorldLayer');
-      world.cameraAngle = neededAngle;
-      if (bgEl) {
-        bgEl.style.transition = cfg.transition;
-        bgEl.style.transform = `translateX(${-world.cameraAngle * 0.25}%)`;
-        setTimeout(() => { bgEl.style.transition = 'none'; }, 1000);
-      }
-      world.renderSprite();
-    }, 2200);
+      if (bgEl) bgEl.style.transition = 'none';
+
+      const startAngle = world.cameraAngle;
+      const startTime = performance.now();
+
+      const animateCameraPush = (now) => {
+        const rawT = Math.min(1, (now - startTime) / cfg.durationMs);
+        const easedT = cfg.ease(rawT);
+        world.cameraAngle = startAngle + (neededAngle - startAngle) * easedT;
+
+        if (bgEl) {
+          bgEl.style.transform = `translateX(${-world.cameraAngle * 0.25}%)`;
+        }
+        world.renderSprite();
+
+        if (rawT < 1) {
+          requestAnimationFrame(animateCameraPush);
+        } else {
+          world.cameraAngle = neededAngle;
+          world.renderSprite();
+        }
+      };
+
+      requestAnimationFrame(animateCameraPush);
+    }, prePushMs);
 
     setTimeout(() => {
       world.setEmotion(null, 0);
@@ -308,7 +342,7 @@ class MukhychStory {
       world.mukhych.maxZoneRethinks = null;
       world.mukhych.state = 'walking';
       world.mukhych.switchingZone = true;
-      const exitPt = world.getZoneExitPoint(side, world.mukhych.zone, world.mukhych.switchExitY ?? world.mukhych.y);
+      const exitPt = world.getZoneExitPoint(side, world.mukhych.zone, world.mukhych.switchExitY ?? world.mukhych.y, neededAngle);
       world.mukhych.switchExitY = exitPt.y;
       world.mukhych.targetX = exitPt.x;
       world.mukhych.targetY = exitPt.y;

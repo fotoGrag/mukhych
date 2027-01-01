@@ -1,7 +1,7 @@
 // character_st/scales_db.js — Фиксированные шкалы (0–10): эмоциональность, опасность, эгоцентричность
 
 window.MUKHYCH_SCALES_DB = {
-  // 1. Профили настроений (я поставил примерные значения — поправь на свой вкус)
+  // 1. Профили настроений
   moods: {
     apathy:             { emotionality: 0, danger: 1, egocentrism: 1 },
     extremely_negative: { emotionality: 9, danger: 8, egocentrism: 7 },
@@ -10,7 +10,7 @@ window.MUKHYCH_SCALES_DB = {
     euphoria:           { emotionality: 10, danger: 7, egocentrism: 9 }
   },
 
-  // 2. Профили всех 22 камер (проставь свои баллы от 0 до 10)
+  // 2. Профили всех 22 камер
   cameras: {
     'зенит':       { emotionality: 3, danger: 7, egocentrism: 9 },
     'китаец':      { emotionality: 9, danger: 5, egocentrism: 6 },

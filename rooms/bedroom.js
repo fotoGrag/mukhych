@@ -8,52 +8,56 @@ const BedroomLocation = {
   },
 
   perspective: {
-    floorTopPercent: 33,
+    floorTopPercent: 46.5,
     floorBottomPercent: -45,
     minScale: 0.98,
-    maxScale: 3.1
+    maxScale: 3.1,
+    depthSpreadLeft: 0.61,
+    depthSpreadRight: 0.52
   },
 
   backPerspective: {
-    floorTopPercent: 18,
+    floorTopPercent: 25,
     floorBottomPercent: -45,
+    depthSpread: 0.18,
     minScale: 1.32,
     maxScale: 3.1
   },
 
   walkBounds: {
-    minX: 14,
-    maxX: 86,
+    minX: -54.5,
+    maxX: 149,
     minY: 0,
     maxY: 100
   },
 
   backWalkBounds: {
-    minX: 25,
-    maxX: 75,
-    minY: 14,
-    maxY: 90
+    minX: -5.5,
+    maxX: 105.5,
+    minY: 17.5,
+    maxY: 96
   },
+
 
   // Единый реестр всей мебели комнаты (сюда легко добавлять новую мебель)
   furnitureVisuals: {
 sofa: {
   side: 'back',
   sprite: 'assets/bedroom/base%20Furniture/sofa.png',
-  x: 28,
-  y: 39,
+  x: 42,
+  y: 45,
   width: '132vh',
   height: '66vh',
 
-      solidOffset: {
-        leftWidth: 39,
-        rightWidth: 39,
-        backDepth: 45,
-        frontDepth: 11,
-        sideBevel: 0
-      },
+  solidOffset: {
+    leftWidth: 37.5,
+    rightWidth: 37.5,
+    backDepth: 22,
+    frontDepth: -10,
+    sideBevel: 5.5
+  },
 
-  allowPassBehind: false, // Запрещаем обход сзади
+  allowPassBehind: true,
 
       screenCoverOffset: {
         left: -32,
@@ -65,6 +69,7 @@ sofa: {
         widthInBodyLengths: 1.35,
         liftPercent: 24.5,
         lieLiftPercent: -13.0,
+        defaultSpot: 'cushions',
         walkOffset: {
           left: -24,
           right: 24,
@@ -72,8 +77,31 @@ sofa: {
           front: 0
         },
         poseBounds: {
-          lying: { left: -10, right: 10 },   // крайние точки X для лежания
-          sitting: { left: -22, right: 22 }  // крайние точки X для сидения
+          lying: { left: -10, right: 10 },
+          sitting: { left: -22, right: 22 }
+        },
+        spots: {
+          cushions: {
+            weight: 0.8,
+            yMode: 'front',
+            allowDirectFloorSit: true,
+            seatLift: 24.5,
+            customLift: -9
+          },
+          backrest: {
+            weight: 0.2,
+            xRatioMax: 0.35,
+            yMode: 'back',
+            allowDirectFloorSit: false,
+            seatLift: 46,
+            customLift: 18.5
+          }
+        },
+        poseLift: {
+          lying: 14.5,
+          lyingBackrest: 22.0,
+          squat: 21,
+          cute: -9
         },
         spotSeatLift: {
           cushions: 24.5,
@@ -82,6 +110,7 @@ sofa: {
       }
     }
   },
+
 
   // Интерактивные точки этой комнаты (для универсального подхода из story.js)
   interactables: {
@@ -100,7 +129,7 @@ sofa: {
       zone: 'back',
       objectScreenX: 84,
       objectScreenY: 49,
-      objectDepthY: 16,
+      objectDepthY: 24.5,
       reachDist: 2.2,
       faceDir: 'side',
       facing: -1,
@@ -125,14 +154,16 @@ sofa: {
       if (!itemState || itemState.status !== 'in_room') continue;
 
       let customLift = null;
-      if (id === 'sofa' && cfg.surface) {
+      if (cfg.surface?.poseLift) {
+        const pl = cfg.surface.poseLift;
         if (w.mukhych.state === 'lying') {
-          customLift = w.mukhych.lieSpot === 'backrest' ? 22.0 : 14.5;
+          customLift = (w.mukhych.lieSpot === 'backrest' && pl.lyingBackrest !== undefined) ? pl.lyingBackrest : (pl.lying ?? null);
         } else if (w.mukhych.state === 'sitting') {
           if (w.mukhych.sitStyle === 'squat') {
-            customLift = 21;
+            customLift = pl.squat ?? null;
           } else {
-            customLift = w.mukhych.sitSpot === 'backrest' ? 18.5 : -9;
+            const spotCfg = cfg.surface.spots?.[w.mukhych.sitSpot];
+            customLift = spotCfg?.customLift ?? pl.cute ?? null;
           }
         }
       }
